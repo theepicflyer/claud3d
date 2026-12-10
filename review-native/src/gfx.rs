@@ -514,8 +514,8 @@ impl Compositor<App> for Gfx {
             self.pending = None;
         }
         self.finish_shot(f.device);
-        let scale = f.rt.env.scale;
-        let dark = f.rt.env.system_dark;
+        let scale = f.rt.env().scale;
+        let dark = f.rt.env().system_dark;
         let srgb = f.srgb_blend();
         let rect = f.rt.presented("viewport").map(|(r, _)| r);
         let scene = f.rt.state.scene.clone();

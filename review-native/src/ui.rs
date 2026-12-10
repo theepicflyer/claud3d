@@ -169,7 +169,7 @@ fn overlays(s: &App, l: &Look) -> El {
             .child(el().w(2.0).h(6.0).fill(c))
             .child(el().size(6.0, 6.0).radius(3.0).fill(c).border(1.0, Color::WHITE));
         if let Some(id) = id {
-            pin = pin.cursor(Cursor::Pointer).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            pin = pin.cursor(Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| {
                 s.tab = crate::app::Tab::Comments;
                 s.hot_thread = Some(id);
                 tx.scroll_into_view(format!("thread-{id}"));
@@ -243,7 +243,7 @@ fn overlays(s: &App, l: &Look) -> El {
             if !placed.free([p.x - 4.0, p.y - 28.0, w_, 22.0]) && !hot {
                 continue;
             }
-            layer = layer.child(callout(format!("feature-{i}"), p, name, l.teal, hot).cursor(Cursor::Pointer).on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            layer = layer.child(callout(format!("feature-{i}"), p, name, l.teal, hot).cursor(Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| {
                 s.show_feature(i);
                 s.tab = crate::app::Tab::Features;
                 tx.scroll_into_view(format!("feature-card-{i}"));

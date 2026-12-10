@@ -7,7 +7,8 @@ publish = false
 description = "Experimental native review app for claud3d, built with Rune"
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "79fed3b5f1800fd031b8178172a6af7d713c9303" }
+# `tooling` keeps the headless flags (--snap, --script, --scene) in release builds.
+rune = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650", features = ["tooling"] }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "metal", "wgsl"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.30"
@@ -22,3 +23,12 @@ wgpu = { version = "30", default-features = false, features = ["vulkan", "dx12"]
 [profile.release]
 codegen-units = 16
 incremental = true
+
+# Cargo doesn't inherit [patch.crates-io] from a git dependency. Keep this list and rev in step with
+# Rune's root Cargo.toml at the pinned rev (see Rune's crates/rune/README.md, "Bumping Rune").
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }

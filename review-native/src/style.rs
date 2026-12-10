@@ -131,7 +131,7 @@ pub fn tool(l: &Look, key: &str, label: &str, hint: Option<&str>, on: bool, f: i
         .fill(if on { l.chip_on } else { Color::TRANSPARENT })
         .hover(l.hover)
         .cursor(Cursor::Pointer)
-        .on_press_tx(f);
+        .on_press(f);
     if let Some(h) = hint {
         r = r.child(kbd(l, h));
     }
@@ -148,13 +148,13 @@ pub fn button(l: &Look, key: &str, label: &str, f: impl Fn(&mut App, &mut Tx) + 
         .fill(l.chip)
         .hover(l.hover)
         .cursor(Cursor::Pointer)
-        .on_press_tx(f)
+        .on_press(f)
         .child(text(label.to_owned()).font(LABEL).color(l.text))
 }
 
 pub fn link(l: &Look, key: &str, label: &str, c: Color, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
     let _ = l;
-    el().key(key.to_owned()).py(2.0).cursor(Cursor::Pointer).on_press_tx(f).child(text(label.to_owned()).font(LABEL).color(c))
+    el().key(key.to_owned()).py(2.0).cursor(Cursor::Pointer).on_press(f).child(text(label.to_owned()).font(LABEL).color(c))
 }
 
 pub fn sep(l: &Look) -> El {
