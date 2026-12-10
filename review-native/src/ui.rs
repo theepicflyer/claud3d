@@ -3,7 +3,7 @@
 use glam::{Vec2, Vec3};
 use rune::{Color, Cursor, Cx, Drag, El, LineCap, PointerButton, Shape, Tx, canvas, col, el, row, text};
 
-use crate::app::{App, Gesture, Layout, MARGIN, Mode, SIDEBAR_W};
+use crate::app::{App, Button, Gesture, Layout, MARGIN, Mode, SIDEBAR_W};
 use crate::gfx::{SLOT, background};
 use crate::side;
 use crate::style::{self, BODY, CAPS, LABEL, Look, MONO, SMALL, STRONG, badge, frost, kbd, sep, slider, tool};
@@ -43,11 +43,15 @@ fn viewport(s: &App) -> El {
         .h_full()
         .cursor(cursor)
         .on_layout(|s: &mut App, r| s.vp = r)
-        .pointer_buttons([PointerButton::Middle])
+        .pointer_buttons([PointerButton::Middle, PointerButton::Secondary])
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| {
-            let middle = tx.button() == PointerButton::Middle;
-            let shift = tx.mods().shift;
-            s.drag(d.phase, Vec2::new(d.x, d.y), Vec2::new(d.dx, d.dy), middle, shift);
+            let button = match tx.button() {
+                PointerButton::Secondary => Button::Right,
+                PointerButton::Middle => Button::Middle,
+                _ => Button::Left,
+            };
+            let m = tx.mods();
+            s.drag(d.phase, Vec2::new(d.x, d.y), Vec2::new(d.dx, d.dy), button, m.shift, m.ctrl);
             if d.phase == rune::Phase::Move {
                 s.hover = None;
             }
@@ -324,7 +328,7 @@ fn bottom_bar(s: &App, l: &Look) -> El {
         }
         any = true;
     } else if s.mode == Mode::Measure {
-        let hint = if s.measure.len() == 1 { "Click the second point" } else { "Click a point to measure from. Shift-click places it freely." };
+        let hint = if s.measure.len() == 1 { "Click the second point" } else { "Click a point to measure from. Ctrl- or Shift-click places it freely." };
         readout = readout.child(text(hint).font(BODY).color(l.sub));
         any = true;
     } else if s.mode == Mode::Pin {
@@ -405,7 +409,9 @@ fn help(s: &App, l: &Look) -> El {
     }
     let rows = [
         ("Left-drag", "Rotate"),
-        ("Shift- or middle-drag", "Pan"),
+        ("Right- or middle-drag", "Pan"),
+        ("Ctrl+right-drag", "Rotate"),
+        ("Shift-drag", "Pan (trackpad)"),
         ("Wheel", "Zoom toward the pointer"),
         ("Space", "Navigate / last tool"),
         ("1 / 2", "Pin / Measure"),

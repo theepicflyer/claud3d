@@ -185,7 +185,7 @@ Findings that have locations list them underneath, in the part's print frame (th
 - **Reloading:** an open tab reloads the model when `view.json` changes. It reloads itself, keeping the camera and unsent drafts, when files in `cadlib/review/static/` change.
 - **`--keep`:** keeps serving after a send, for example while rebuilding repeatedly.
 - **Testing UI changes:** run on a separate `--port` so tests don't touch the user's tab. Playwright saves screenshots only under the repo root (`.playwright-mcp/` is gitignored).
-- **Native app (experimental):** `review-native/` is a Rust app built with Rune that reads the same files and posts to the same server. It differs from the browser app in a few ways: Shift- or middle-drag pans (Rune has no right-drag), the wheel zooms toward the pointer, 2 measures, there's no circle tool, and drafts aren't kept across restarts. Check changes to it headlessly with `--snap`, `--scene` and `--script` and `cargo test`, as its README describes, rather than opening windows on the user's desktop.
+- **Native app (experimental):** `review-native/` is a Rust app built with Rune that reads the same files and posts to the same server. It differs from the browser app in a few ways: the wheel zooms toward the pointer, Shift-drag also pans, 2 measures, there's no circle tool, and drafts aren't kept across restarts. Check changes to it headlessly with `--snap`, `--scene` and `--script` and `cargo test`, as its README describes, rather than opening windows on the user's desktop.
 
 ### FDM design rules (0.4 mm nozzle, 0.2 mm layers)
 

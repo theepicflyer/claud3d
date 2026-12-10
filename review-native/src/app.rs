@@ -108,9 +108,17 @@ pub struct ShotRequest {
     pub marks: Vec<Vec3>,
 }
 
+/// The mouse button a viewport drag started with.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Gesture {
-    Pending { button_middle: bool, shift: bool },
+    Pending { button: Button, shift: bool, ctrl: bool },
     Rotate,
     Pan,
 }
@@ -679,16 +687,24 @@ impl App {
         true
     }
 
-    pub fn drag(&mut self, phase: rune::Phase, p: Vec2, travel: Vec2, middle: bool, shift: bool) {
+    /// A viewport drag, as in Bambu Studio and the browser app: left rotates, right and middle pan,
+    /// Ctrl+right rotates, and Shift turns a left-drag into a pan (for trackpads). A left click that
+    /// stays within the slop is a click for the current tool; with Ctrl or Shift a measure click
+    /// places its point without snapping, as Ctrl+click does in the browser app.
+    pub fn drag(&mut self, phase: rune::Phase, p: Vec2, travel: Vec2, button: Button, shift: bool, ctrl: bool) {
         match phase {
             rune::Phase::Down => {
-                self.gesture = Some(Gesture::Pending { button_middle: middle, shift });
+                self.gesture = Some(Gesture::Pending { button, shift, ctrl });
                 self.drag_last = Vec2::ZERO;
             }
             rune::Phase::Move => {
                 let g = match self.gesture {
-                    Some(Gesture::Pending { button_middle, shift }) if travel.length() > 3.0 => {
-                        let g = if button_middle || shift { Gesture::Pan } else { Gesture::Rotate };
+                    Some(Gesture::Pending { button, shift, ctrl }) if travel.length() > 3.0 => {
+                        let g = match button {
+                            Button::Left if !shift => Gesture::Rotate,
+                            Button::Right if ctrl => Gesture::Rotate,
+                            _ => Gesture::Pan,
+                        };
                         self.gesture = Some(g);
                         g
                     }
@@ -705,8 +721,8 @@ impl App {
                 }
             }
             rune::Phase::Up => {
-                if let Some(Gesture::Pending { button_middle: false, shift }) = self.gesture {
-                    self.click(p, shift);
+                if let Some(Gesture::Pending { button: Button::Left, shift, ctrl }) = self.gesture {
+                    self.click(p, shift || ctrl);
                 }
                 self.gesture = None;
             }
@@ -928,7 +944,10 @@ mod tests {
 
     /// A project with one 10 mm cube, on the plate at (100, 100) and assembled 20 mm up.
     fn project() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cad-review-test-{}", std::process::id()));
+        // One directory per call: tests run in parallel and would otherwise rewrite each other's files.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("cad-review-test-{}-{n}", std::process::id()));
         std::fs::create_dir_all(dir.join("out")).unwrap();
         let p = |x: f32, y: f32, z: f32| [x * 10.0 - 5.0, y * 10.0 - 5.0, z * 10.0];
         let quads = [
@@ -982,6 +1001,39 @@ mod tests {
         s.set_layout(Layout::Assembly);
         s.morph.set(1.0);
         assert!(s.anchor_world(&a, false).unwrap().distance(Vec3::new(0.0, 0.0, 30.0)) < 0.01);
+    }
+
+    #[test]
+    fn drags_map_buttons_like_bambu_studio() {
+        let mut s = App::open(Some(project()), None);
+        s.vp = [0.0, 0.0, 1200.0, 800.0];
+        s.fit(false);
+        let cases = [
+            (Button::Left, false, false, Gesture::Rotate),
+            (Button::Left, true, false, Gesture::Pan),
+            (Button::Middle, false, false, Gesture::Pan),
+            (Button::Right, false, false, Gesture::Pan),
+            (Button::Right, false, true, Gesture::Rotate),
+        ];
+        for (button, shift, ctrl, want) in cases {
+            let p = Vec2::new(600.0, 400.0);
+            s.drag(rune::Phase::Down, p, Vec2::ZERO, button, shift, ctrl);
+            s.drag(rune::Phase::Move, p, Vec2::new(12.0, 0.0), button, shift, ctrl);
+            assert_eq!(s.gesture, Some(want), "{button:?} shift={shift} ctrl={ctrl}");
+            s.drag(rune::Phase::Up, p, Vec2::new(12.0, 0.0), button, shift, ctrl);
+            assert_eq!(s.gesture, None);
+        }
+        // Only a left click uses the tool; a right or middle click in place does nothing.
+        s.set_mode(Mode::Pin);
+        let at = s.project(Vec3::new(100.0, 100.0, 10.0)).unwrap();
+        for button in [Button::Right, Button::Middle] {
+            s.drag(rune::Phase::Down, at, Vec2::ZERO, button, false, false);
+            s.drag(rune::Phase::Up, at, Vec2::ZERO, button, false, false);
+        }
+        assert!(s.drafts.is_empty());
+        s.drag(rune::Phase::Down, at, Vec2::ZERO, Button::Left, false, false);
+        s.drag(rune::Phase::Up, at, Vec2::ZERO, Button::Left, false, false);
+        assert_eq!(s.drafts.len(), 1);
     }
 
     #[test]

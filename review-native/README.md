@@ -12,7 +12,7 @@ uv run cad review <name> --native
 
 This builds the app with cargo if needed (the first build takes a few minutes), starts the review server without opening a browser, and opens a window pointed at it. "Send to Claude" works as in the browser: the server saves the threads and screenshots, prints them, and exits, and the window closes itself. Closing the window without sending also ends the review.
 
-You need a recent stable Rust (tested with 1.99). On Linux, Rune links `libxkbcommon` and `libwayland-client`. Only Linux with Wayland has been tried so far.
+You need a recent stable Rust (tested with 1.100). On Linux, Rune links `libxkbcommon` and `libwayland-client`. Only Linux with Wayland has been tried so far.
 
 ## What's different from the browser app
 
@@ -20,8 +20,8 @@ You need a recent stable Rust (tested with 1.99). On Linux, Rune links `libxkbco
 - The panels float over the 3D view and blur it.
 - Assembly-only parts (boards, counters and other context) are drawn translucent, and clicks go through them to the printed parts.
 - The wheel zooms toward the point under the pointer.
-- Rune has no right-drag, so Shift-drag or middle-drag pans.
-- Tools: 1 pins a comment, 2 measures (snapping to B-rep vertices, circle centres and edge midpoints; Shift-click places a point freely). There's no circle tool yet.
+- Right- or middle-drag pans and Ctrl+right-drag rotates, as in the browser app; Shift-drag also pans, for trackpads.
+- Tools: 1 pins a comment, 2 measures (snapping to B-rep vertices, circle centres and edge midpoints; Ctrl- or Shift-click places a point freely). There's no circle tool yet.
 - The walkthrough shows a caption card. ← and → step through the features.
 - Unsent drafts live only as long as the window.
 
@@ -52,4 +52,4 @@ A script is `{"events": [{"t": 0.5, "type": "key", "name": "1"}, {"t": 0.8, "typ
 - `app.rs` holds the state: tools, drafts, replies, and sending (`net.rs` posts to the server's `/api/send`).
 - `ui.rs`, `side.rs` and `style.rs` are the view: the viewport, labels, toolbar and sidebar.
 
-Rune is pinned to one `dev` revision in `Cargo.toml`.
+Rune is pinned to one `dev` revision in `Cargo.toml`, with its `tooling` feature on so release builds keep the headless flags. Cargo doesn't inherit Rune's `[patch.crates-io]` block, so `Cargo.toml` repeats it at the same revision. To bump Rune, change the revision in every Rune line together, compare the patch list with Rune's root `Cargo.toml` at the new revision, and check that `cargo build` prints no `Patch ... was not used` warning.
