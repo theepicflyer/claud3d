@@ -105,6 +105,7 @@ def run_build(project: Path, overrides: dict | None = None, do_render: bool = Tr
 
     parts = build_parts(mod, p, s)
     log(f"built {len(parts)} part(s) in {time.time() - t0:.1f}s: {', '.join(parts)}")
+    layout = dict(mod.plate(p, s, parts)) if hasattr(mod, "plate") else None
     sections = getattr(mod, "SECTIONS", {})
     meshes = {}
     for name, shape in parts.items():
@@ -135,7 +136,7 @@ def run_build(project: Path, overrides: dict | None = None, do_render: bool = Tr
     if do_slice and s.slicer == "none":
         log("slicing skipped: printer.slicer = 'none'")
     elif do_slice:
-        placed = place_on_plate(meshes, s)
+        placed = place_on_plate(meshes, s, layout=layout)
         plate_dir = out / "slice" / "plate"
         plate_dir.mkdir(parents=True, exist_ok=True)
         for stale in plate_dir.glob("*.stl"):
@@ -145,9 +146,12 @@ def run_build(project: Path, overrides: dict | None = None, do_render: bool = Tr
             # Too much for one plate, but every part fits every nozzle: the CLI's auto-arrange adds plates.
             placed, arrange = {n: m.copy() for n, m in meshes.items()}, True
             log("parts don't fit one plate together; letting Bambu Studio arrange them across plates")
+        off = [n for n, m in placed.items() if not _on_bed(m, s)] if layout is not None else []
         if placed is None:
             res.slice = bambu.SliceResult(False, -1, "parts don't fit on one plate together, and a part is too big "
                                           "for Bambu Studio's auto-arrange (shared nozzle region); split them across projects")
+        elif off:
+            res.slice = bambu.SliceResult(False, -1, f"plate() puts {', '.join(off)} outside every nozzle's area")
         else:
             plate_stls = []
             for name, m in placed.items():
@@ -161,7 +165,7 @@ def run_build(project: Path, overrides: dict | None = None, do_render: bool = Tr
 
     write_report(res, p, s)
     feats = [_feature(f, parts, p) for f in mod.features(p, s, parts)] if hasattr(mod, "features") else []
-    write_view(res, s, meshes, asm, parts, feats, p)
+    write_view(res, s, meshes, asm, parts, feats, p, layout)
     log(f"done in {time.time() - t0:.1f}s")
     return res
 
@@ -207,11 +211,11 @@ def _feature(f: dict, parts: dict, p: SimpleNamespace) -> dict:
 
 
 def write_view(res: BuildResult, s: Settings, meshes: dict, asm: dict, shapes: dict | None = None,
-               features: list | None = None, p: SimpleNamespace | None = None) -> Path:
+               features: list | None = None, p: SimpleNamespace | None = None, layout: dict | None = None) -> Path:
     """Describe the build for the review app: part STLs and topology, plate offsets, assembly transforms,
     feature callouts, parameters and a report summary."""
     out = res.project / "out"
-    placed = place_on_plate(meshes, s) or {}
+    placed = place_on_plate(meshes, s, layout=layout) or {}
     parts, x = {}, 0.0
     for name, m in meshes.items():
         if name in placed:
@@ -258,8 +262,20 @@ def write_view(res: BuildResult, s: Settings, meshes: dict, asm: dict, shapes: d
     return path
 
 
-def place_on_plate(meshes: dict, s: Settings, gap: float = 5.0) -> dict | None:
-    """Shelf-pack parts in bed coordinates. Uses the region every nozzle reaches when all parts fit it."""
+def place_on_plate(meshes: dict, s: Settings, gap: float = 5.0, layout: dict | None = None) -> dict | None:
+    """Shelf-pack parts in bed coordinates. Uses the region every nozzle reaches when all parts fit it.
+
+    `layout`, from a model's plate(), gives the bed position (x, y) of each part's bounding-box front-left corner
+    instead."""
+    if layout is not None:
+        missing = sorted(set(meshes) - set(layout))
+        if missing:
+            raise KeyError(f"plate() gives no position for {missing}")
+        placed = {}
+        for n, m in meshes.items():
+            m = placed[n] = m.copy()
+            m.apply_translation([layout[n][0] - m.bounds[0][0], layout[n][1] - m.bounds[0][1], -m.bounds[0][2]])
+        return placed
     sizes = {n: m.bounds[1] - m.bounds[0] for n, m in meshes.items()}
     shared = s.shared
     region = shared if all(checks.fits(v, shared.size) for v in sizes.values()) else max(
@@ -291,6 +307,12 @@ def place_on_plate(meshes: dict, s: Settings, gap: float = 5.0) -> dict | None:
             x += sizes[n][0] + gap
         y -= gap
     return placed
+
+
+def _on_bed(mesh, s: Settings) -> bool:
+    (x0, y0, _), (x1, y1, _) = mesh.bounds
+    return any(z.x[0] - 1e-6 <= x0 and x1 <= z.x[1] + 1e-6 and z.y[0] - 1e-6 <= y0 and y1 <= z.y[1] + 1e-6
+               for z in s.nozzles)
 
 
 def _fmt_time(sec: float) -> str:

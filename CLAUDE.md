@@ -72,6 +72,7 @@ PRINT = dict(material="pla")       # optional: material, process, filament, mach
 SECTIONS = {"part": ("y", 0.0)}    # optional: section plane per part or "assembly" for renders; default mid-Y
 def build(p, s) -> dict[str, Part] # required; parts in print orientation
 def assembly(p, s, parts) -> dict  # optional; parts moved to assembled positions
+def plate(p, s, parts) -> dict     # optional; where each part goes on the bed, instead of the automatic layout
 def features(p, s, parts)          # expected; named callouts for the user
 def check(p, s, parts)             # expected; yield (ok, "R1 ...") per requirement
 ```
@@ -81,6 +82,7 @@ def check(p, s, parts)             # expected; yield (ok, "R1 ...") per requirem
 - `PRINT["slicer"]` is a dict of Bambu Studio process overrides, such as `{"sparse_infill_density": "30%"}`.
 - Follow the FDM design rules below.
 - **`assembly()`** puts parts where they go when assembled. It drives the assembly render, the interference check, and the review app's assembled view.
+- **`plate()`** returns `{part: (x, y)}`: the bed position of each part's bounding-box front-left corner, in bed coordinates. It replaces the automatic plate layout (see "Printable area"), for parts that nest, such as a long part laid along the bed's diagonal with a small part in the empty corner beside it. `cad build` doesn't check that the parts stay apart, so `check()` should; the slice fails if a part leaves every nozzle's area.
 - **`features()`** yields `dict(name, part, at, text, params=[...], normal=..., view=...)`.
   - The callouts show as labels, a list and a walkthrough in the review app. They teach the user the vocabulary for comments, and comments made near one are tagged with it.
   - Write one for each thing a user would talk about: walls, lips, holes, chamfers, clips, bosses. Name each in plain words and list the PARAMS that control it.
@@ -210,8 +212,8 @@ Findings that have locations list them underneath, in the part's print frame (th
 `config.py` reads each nozzle's printable region from the Bambu machine preset (`extruder_printable_area`, `extruder_printable_height`, or `printable_area` and `printable_height` on single-nozzle printers) at build time. With `slicer = "none"` it is one box from `build_volume`. Bed coordinates have their origin at the front-left corner.
 
 - **Multi-nozzle printers** (for example the Bambu Lab X2D or H2D) can have nozzles that don't reach the whole bed. `s.shared` is the region every nozzle reaches; multi-material prints, and anything that might print on a restricted nozzle, must stay inside it. Single-material prints on the nozzle with the largest reach get its full volume.
-- **Long parts:** if one direction of the shared region is longer, a long part often fits every nozzle once its long side runs along it. Do that unless the orientation matters.
-- **Plate layout:** `cad build` lays parts out on the plate itself (shelf packing, 5 mm gaps), inside the shared region when everything fits. The Bambu CLI's own auto-arrange only uses the shared region and rejects larger parts, so it is normally off. When the parts don't fit one plate together but each fits the shared region, `cad build` hands them to the CLI's auto-arrange, which spreads them over several plates in one project; the report gives the plate count. Parts that need several plates and the full single-nozzle area have to be split across projects.
+- **Long parts:** if one direction of the shared region is longer, a long part often fits every nozzle once its long side runs along it. Do that unless the orientation matters. A part longer than the bed is wide can still fit along its diagonal: turn it 45° about Z in `build()` and place it with `plate()`.
+- **Plate layout:** `cad build` lays parts out on the plate itself (shelf packing, 5 mm gaps), inside the shared region when everything fits. The Bambu CLI's own auto-arrange only uses the shared region and rejects larger parts, so it is normally off. When the parts don't fit one plate together but each fits the shared region, `cad build` hands them to the CLI's auto-arrange, which spreads them over several plates in one project; the report gives the plate count. Parts that need several plates and the full single-nozzle area have to be split across projects. A model's `plate()` replaces this layout.
 - **Nozzle choice:** the CLI maps a single filament to the first nozzle. When printing from the GUI with an AMS, the nozzle is chosen at print time.
 
 ### Materials
