@@ -1,13 +1,13 @@
 import json
 
 import pytest
-from build123d import Box
+from build123d import Box, Pos
 
 from conftest import requires_bambu
 
 from cadlib import bambu, config
 from cadlib.config import ROOT, load_settings
-from cadlib.project import place_on_plate, resolve_project, run_build
+from cadlib.project import _on_bed, place_on_plate, resolve_project, run_build
 from cadlib.render import tessellate
 
 
@@ -52,6 +52,17 @@ def test_plate_layout_oversized_part_uses_main_nozzle_and_too_many_fail():
     lo, hi = place_on_plate({"big": tessellate(Box(250, 250, 10))}, s)["big"].bounds
     assert lo[0] >= 0 and hi[0] <= 256 and lo[0] < s.shared.x[0]
     assert place_on_plate({f"p{i}": tessellate(Box(200, 100, 10)) for i in range(3)}, s) is None
+
+
+@requires_bambu
+def test_plate_layout_from_model():
+    s = load_settings(local=False)
+    meshes = {"a": tessellate(Box(100, 50, 10)), "b": tessellate(Pos(30, -20, 5) * Box(20, 20, 20))}
+    placed = place_on_plate(meshes, s, layout={"a": (10, 20), "b": (200, 200)})
+    assert placed["a"].bounds[0] == pytest.approx([10, 20, 0]) and placed["b"].bounds[0] == pytest.approx([200, 200, 0])
+    assert _on_bed(placed["a"], s) and not _on_bed(placed["b"].copy().apply_translation([60, 0, 0]), s)
+    with pytest.raises(KeyError):
+        place_on_plate(meshes, s, layout={"a": (0, 0)})
 
 
 @requires_bambu
