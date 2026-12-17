@@ -145,6 +145,17 @@ def _volume_check(size, s: Settings) -> tuple[str, str]:
     return FAIL, f"{_dims(sz)} exceeds every nozzle ({', '.join(f'{z.name} {_dims(z.size)}' for z in s.nozzles)})"
 
 
+def downward_faces(mesh: trimesh.Trimesh, overhang_angle: float, on_bed: np.ndarray | None = None
+                   ) -> tuple[np.ndarray, np.ndarray]:
+    """Face indices of (overhangs, flat ceilings): downward faces steeper than `overhang_angle` from vertical."""
+    n = mesh.face_normals
+    if on_bed is None:
+        on_bed = (n[:, 2] < -0.999) & (mesh.triangles_center[:, 2] < mesh.bounds[0][2] + 1e-3)
+    limit = np.sin(np.radians(90 - overhang_angle))
+    downward = (n[:, 2] < -limit - 1e-3) & ~on_bed  # tolerance lets exact 45 deg chamfers pass
+    return np.where(downward & (n[:, 2] >= -0.999))[0], np.where(downward & (n[:, 2] < -0.999))[0]
+
+
 def check_part(name: str, mesh: trimesh.Trimesh, s: Settings) -> PartReport:
     r = PartReport(name)
     d = s.design
@@ -184,10 +195,7 @@ def check_part(name: str, mesh: trimesh.Trimesh, s: Settings) -> PartReport:
     else:
         r.add(PASS, "bed contact", f"{contact:.0f} mm²")
 
-    limit = np.sin(np.radians(90 - d["overhang_angle"]))
-    downward = (n[:, 2] < -limit - 1e-3) & ~on_bed  # tolerance lets exact 45 deg chamfers pass
-    bridges = np.where(downward & (n[:, 2] < -0.999))[0]
-    overhangs = np.where(downward & (n[:, 2] >= -0.999))[0]
+    overhangs, bridges = downward_faces(mesh, d["overhang_angle"], on_bed)
     r.overhang_faces, r.bridge_faces = overhangs, bridges
 
     oh_regions = [x for x in map(lambda g: _region(mesh, g), _groups(mesh, overhangs)) if x.area > 1.0]

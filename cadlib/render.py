@@ -25,7 +25,11 @@ VIEWS = {
     "front": ("front (-Y)", (0, -1, 0), (0, 0, 1), True),
     "right": ("right (+X)", (1, 0, 0), (0, 0, 1), True),
     "top": ("top (+Z)", (0, 0, 1), (0, 1, 0), True),
+    "back": ("back (+Y)", (0, 1, 0), (0, 0, 1), True),
+    "left": ("left (-X)", (-1, 0, 0), (0, 0, 1), True),
+    "bottom": ("bottom (-Z)", (0, 0, -1), (0, 1, 0), True),
 }
+PANELS = ["iso", "iso_below", "front", "right", "top", "section"]  # the build's contact sheet
 
 
 def tessellate(shape: Shape, tol: float = 0.01, angular: float = 0.1) -> trimesh.Trimesh:
@@ -51,7 +55,8 @@ def _add(pl: pv.Plotter, pd: pv.PolyData, color=None) -> None:
         pl.add_mesh(edges, color="black", line_width=1.2)
 
 
-def _camera(pl: pv.Plotter, bounds, direction, up, ortho: bool) -> None:
+def _camera(pl: pv.Plotter, bounds, direction, up, ortho: bool, focus: bool = False) -> None:
+    """Aim at `bounds`. Zoom fits everything in the panel, or only `bounds` when `focus` is set."""
     lo, hi = np.array(bounds[0]), np.array(bounds[1])
     center = (lo + hi) / 2
     d = np.array(direction, float)
@@ -60,13 +65,16 @@ def _camera(pl: pv.Plotter, bounds, direction, up, ortho: bool) -> None:
     pl.camera_position = [tuple(center + d * dist), tuple(center), up]
     if ortho:
         pl.enable_parallel_projection()
-    pl.reset_camera()
+    pl.reset_camera(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]) if focus else None)
     pl.camera.zoom(0.95 if ortho else 1.0)
 
 
-def _ortho_bounds(pl: pv.Plotter, view: str) -> None:
-    hide = {"front": "y", "right": "x", "top": "z"}.get(view)
+def _ortho_bounds(pl: pv.Plotter, view: str, bounds=None) -> None:
+    hide = {"front": "y", "back": "y", "right": "x", "left": "x", "top": "z", "bottom": "z"}.get(view)
     kw = {f"show_{a}axis": a != hide for a in "xyz"}
+    if bounds is not None:
+        (x0, y0, z0), (x1, y1, z1) = np.asarray(bounds, float)
+        kw["bounds"] = (x0, x1, y0, y1, z0, z1)
     pl.show_bounds(grid=False, location="outer", ticks="outside", font_size=9, n_xlabels=3, n_ylabels=3, n_zlabels=3,
                    xtitle="X", ytitle="Y", ztitle="Z", fmt="%.0f", **kw)
 
@@ -94,49 +102,64 @@ def _colors(n_faces: int, overhang=None, bridge=None) -> np.ndarray:
 
 
 def part_sheet(name: str, shape: Shape, mesh: trimesh.Trimesh, out: Path, overhang=None, bridge=None,
-               thin_points=None, section_spec: tuple[str, float] | None = None, header: str = "") -> Path:
-    pl = pv.Plotter(shape=(2, 3), off_screen=True, window_size=(1800, 1150), border=True)
+               thin_points=None, section_spec: tuple[str, float] | None = None, header: str = "",
+               panels: list[str] | None = None, bounds=None) -> Path:
+    """Contact sheet of `panels` (names from VIEWS, or "section"). `bounds` ([min, max]) frames the camera on a
+    region instead of the whole part."""
+    panels = panels or PANELS
+    cols = min(3, len(panels))
+    rows = -(-len(panels) // cols)
+    pl = pv.Plotter(shape=(rows, cols), off_screen=True, window_size=(600 * cols, 575 * rows), border=True)
     pl.set_background("white")
     pd = _poly(mesh, _colors(len(mesh.faces), overhang, bridge))
-    bounds = mesh.bounds
-    for k, view in enumerate(["iso", "iso_below", "front", "right", "top"]):
+    frame = mesh.bounds if bounds is None else np.asarray(bounds)
+    for k, view in enumerate(panels):
+        pl.subplot(k // cols, k % cols)
+        if k == 0:
+            pl.add_text(f"{name}  {header}", position="lower_left", font_size=9, color="black")
+            pl.add_text("red: overhang  orange: flat ceiling  magenta: thin wall", position="upper_right", font_size=7,
+                        color="dimgray")
+        if view == "section":
+            _section_panel(pl, shape, mesh, section_spec, bounds)
+            continue
         title, d, up, ortho = VIEWS[view]
-        pl.subplot(k // 3, k % 3)
         _add(pl, pd.copy())
         if view == "iso" and thin_points is not None and len(thin_points):
             pl.add_points(np.asarray(thin_points), color="magenta", point_size=6, render_points_as_spheres=True)
         pl.add_text(title, font_size=9, color="black")
-        if k == 0:
-            pl.add_text(f"{name}  {header}", position="lower_left", font_size=9, color="black")
-            pl.add_text("red: overhang  orange: flat ceiling  magenta: thin wall", position="upper_right", font_size=7, color="dimgray")
-        _camera(pl, bounds, d, up, ortho)
+        _camera(pl, frame, d, up, ortho, bounds is not None)
         if ortho:
-            _ortho_bounds(pl, view)
-    pl.subplot(1, 2)
-    axis, offset = section_spec or ("y", float(mesh.bounds.mean(axis=0)[1]))
-    cut = section(shape, axis, offset)
-    if cut:
-        m, cap = cut
-        c = np.tile(BASE, (len(m.faces), 1))
-        c[cap] = CAP
-        _add(pl, _poly(m, c))
-        look = tuple(-x for x in AXES[axis])
-        up = (0, 1, 0) if axis == "z" else (0, 0, 1)
-        _camera(pl, m.bounds, look, up, True)
-        _ortho_bounds(pl, {"x": "right", "y": "front", "z": "top"}[axis])
-        pl.add_text(f"section {axis}={offset:.1f} (blue = cut)", font_size=9, color="black")
-    else:
-        pl.add_text(f"section {axis}={offset:.1f}: plane misses part", font_size=9, color="black")
+            _ortho_bounds(pl, view, bounds)
     out.parent.mkdir(parents=True, exist_ok=True)
     pl.screenshot(str(out))
     pl.close()
     return out
 
 
-def assembly_sheet(parts: dict[str, Shape], out: Path, section_spec: tuple[str, float] | None = None) -> Path:
+def _section_panel(pl: pv.Plotter, shape: Shape, mesh: trimesh.Trimesh, section_spec, bounds) -> None:
+    axis, offset = section_spec or ("y", float(mesh.bounds.mean(axis=0)[1]))
+    cut = section(shape, axis, offset)
+    if not cut:
+        pl.add_text(f"section {axis}={offset:.1f}: plane misses part", font_size=9, color="black")
+        return
+    m, cap = cut
+    c = np.tile(BASE, (len(m.faces), 1))
+    c[cap] = CAP
+    _add(pl, _poly(m, c))
+    look = tuple(-x for x in AXES[axis])
+    up = (0, 1, 0) if axis == "z" else (0, 0, 1)
+    _camera(pl, m.bounds if bounds is None else np.asarray(bounds), look, up, True, bounds is not None)
+    _ortho_bounds(pl, {"x": "right", "y": "front", "z": "top"}[axis], bounds)
+    pl.add_text(f"section {axis}={offset:.1f} (blue = cut)", font_size=9, color="black")
+
+
+def assembly_sheet(parts: dict[str, Shape], out: Path, section_spec: tuple[str, float] | None = None,
+                   bounds=None) -> Path:
+    """`bounds` ([min, max]) frames the camera on a region instead of the whole assembly."""
     meshes = {n: tessellate(s) for n, s in parts.items()}
     allv = np.vstack([m.vertices for m in meshes.values()])
-    bounds = np.array([allv.min(axis=0), allv.max(axis=0)])
+    focus = None if bounds is None else np.asarray(bounds, float)
+    bounds = np.array([allv.min(axis=0), allv.max(axis=0)]) if focus is None else focus
     axis, offset = section_spec or ("y", float(bounds.mean(axis=0)[1]))
     pl = pv.Plotter(shape=(2, 2), off_screen=True, window_size=(1500, 1150), border=True)
     pl.set_background("white")
@@ -149,9 +172,9 @@ def assembly_sheet(parts: dict[str, Shape], out: Path, section_spec: tuple[str, 
         if k == 0:
             legend = "   ".join(meshes)
             pl.add_text(f"assembly: {legend}", position="lower_left", font_size=9, color="black")
-        _camera(pl, bounds, d, up, ortho)
+        _camera(pl, bounds, d, up, ortho, focus is not None)
         if ortho:
-            _ortho_bounds(pl, "front")
+            _ortho_bounds(pl, "front", focus)
     pl.subplot(1, 1)
     any_cut = False
     for i, s in enumerate(parts.values()):
@@ -166,8 +189,8 @@ def assembly_sheet(parts: dict[str, Shape], out: Path, section_spec: tuple[str, 
     if any_cut:
         look = tuple(-x for x in AXES[axis])
         up = (0, 1, 0) if axis == "z" else (0, 0, 1)
-        _camera(pl, bounds, look, up, True)
-        _ortho_bounds(pl, {"x": "right", "y": "front", "z": "top"}[axis])
+        _camera(pl, bounds, look, up, True, focus is not None)
+        _ortho_bounds(pl, {"x": "right", "y": "front", "z": "top"}[axis], focus)
     pl.add_text(f"section {axis}={offset:.1f} (dark = cut)", font_size=9, color="black")
     out.parent.mkdir(parents=True, exist_ok=True)
     pl.screenshot(str(out))
