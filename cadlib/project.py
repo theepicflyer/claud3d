@@ -93,17 +93,35 @@ def build_parts(mod: ModuleType, p: SimpleNamespace, s: Settings) -> dict[str, S
     return {name: _to_bed(shape) for name, shape in _as_dict(mod.build(p, s)).items()}
 
 
-def run_build(project: Path, overrides: dict | None = None, do_render: bool = True, do_slice: bool = True,
-              log=print) -> BuildResult:
-    t0 = time.time()
+@dataclass
+class Model:
+    """A loaded and built model.py: the module, its settings and parameters, and its parts in print orientation."""
+    project: Path
+    mod: ModuleType
+    s: Settings
+    p: SimpleNamespace
+    parts: dict[str, Shape]
+
+    def assembly(self) -> dict[str, Shape]:
+        """Parts in their assembled positions, or {} when the model has no assembly()."""
+        return _as_dict(self.mod.assembly(self.p, self.s, self.parts)) if hasattr(self.mod, "assembly") else {}
+
+
+def load_build(project: Path, overrides: dict | None = None) -> Model:
     mod = load_model(project)
     s = load_settings(getattr(mod, "PRINT", None))
     p = make_params(mod, overrides or {})
+    return Model(project, mod, s, p, build_parts(mod, p, s))
+
+
+def run_build(project: Path, overrides: dict | None = None, do_render: bool = True, do_slice: bool = True,
+              log=print) -> BuildResult:
+    t0 = time.time()
+    model = load_build(project, overrides)
+    mod, s, p, parts = model.mod, model.s, model.p, model.parts
     out = project / "out"
     out.mkdir(exist_ok=True)
     res = BuildResult(project)
-
-    parts = build_parts(mod, p, s)
     log(f"built {len(parts)} part(s) in {time.time() - t0:.1f}s: {', '.join(parts)}")
     layout = dict(mod.plate(p, s, parts)) if hasattr(mod, "plate") else None
     sections = getattr(mod, "SECTIONS", {})
@@ -122,9 +140,8 @@ def run_build(project: Path, overrides: dict | None = None, do_render: bool = Tr
                                     rep.thin_points, sections.get(name), hdr)
             res.images.append(img)
 
-    asm = {}
-    if hasattr(mod, "assembly"):
-        asm = _as_dict(mod.assembly(p, s, parts))
+    asm = model.assembly()
+    if asm:
         res.assembly_findings = checks.check_interference(asm)
         if do_render:
             res.images.append(render.assembly_sheet(asm, out / "assembly.png", sections.get("assembly")))

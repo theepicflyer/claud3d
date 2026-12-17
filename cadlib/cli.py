@@ -1,4 +1,4 @@
-"""`cad` command line: new, build, open, review, comments, reply, profiles, list."""
+"""`cad` command line: new, build, preview, measure, open, review, comments, reply, profiles, list."""
 
 from __future__ import annotations
 
@@ -39,6 +39,39 @@ def cmd_build(a) -> int:
     if a.open and res.slice and res.slice.project_3mf:
         bambu.open_in_studio(res.slice.project_3mf)
     return 1 if res.status == "FAIL" else 0
+
+
+def cmd_preview(a) -> int:
+    from . import quick
+    from .render import VIEWS
+    panels = a.views.split(",") if a.views else None
+    bad = [v for v in panels or [] if v not in VIEWS and v != "section"]
+    if bad:
+        print(f"unknown view(s) {bad}; choose from {', '.join([*VIEWS, 'section'])}", file=sys.stderr)
+        return 2
+    try:
+        quick.preview(resolve_project(a.project), parse_overrides(a.param or []), only=a.part, panels=panels,
+                      section=quick.parse_plane(a.section) if a.section else None,
+                      focus=quick.parse_point(a.focus) if a.focus else None)
+    except quick.UsageError as e:
+        print(e, file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_measure(a) -> int:
+    from . import quick
+    try:
+        sections = []
+        for spec in a.section or []:
+            part, _, plane = spec.partition(":")
+            sections.append((part, *quick.parse_plane(plane)))
+        res = quick.measure(resolve_project(a.project), parse_overrides(a.param or []), sections, gaps=not a.no_gaps)
+    except quick.UsageError as e:
+        print(e, file=sys.stderr)
+        return 2
+    print(quick.to_json(res) if a.json else quick.format_measure(res))
+    return 0
 
 
 def cmd_open(a) -> int:
@@ -147,6 +180,26 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-slice", action="store_true")
     s.add_argument("--open", action="store_true", help="open the sliced project in Bambu Studio afterwards")
     s.set_defaults(fn=cmd_build)
+
+    s = sub.add_parser("preview", help="build and render PNGs only, to out/preview/ (no export, checks or slice)")
+    s.add_argument("project")
+    s.add_argument("-p", "--param", action="append", metavar="KEY=VALUE", help="override a PARAMS entry")
+    s.add_argument("--part", action="append", help="render only this part (repeatable; 'assembly' for the assembly)")
+    s.add_argument("--views", metavar="V,V", help="panels for part sheets: iso, iso_below, front, back, left, right, "
+                   "top, bottom, section (default: the build's six)")
+    s.add_argument("--section", metavar="AXIS=OFFSET", help="section plane, e.g. z=5 (default: SECTIONS or mid-Y)")
+    s.add_argument("--focus", metavar="X,Y,Z[,R]", help="frame the camera on a cube of half-size R (default 10) "
+                   "around a point (print frame for parts, assembly frame for the assembly)")
+    s.set_defaults(fn=cmd_preview)
+
+    s = sub.add_parser("measure", help="print bounding boxes, gaps/overlaps, cross-sections and the model's measure()")
+    s.add_argument("project")
+    s.add_argument("-p", "--param", action="append", metavar="KEY=VALUE", help="override a PARAMS entry")
+    s.add_argument("--section", action="append", metavar="PART:AXIS=OFFSET",
+                   help="cross-section of a part in its print frame, e.g. box:z=10 (repeatable)")
+    s.add_argument("--no-gaps", action="store_true", help="skip the pairwise gap/overlap between assembled parts")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_measure)
 
     s = sub.add_parser("open", help="open the latest build in Bambu Studio (or STEP files in FreeCAD)")
     s.add_argument("project")
