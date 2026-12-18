@@ -29,6 +29,17 @@ def build(p, s):
 #     return {"part": parts["part"]}
 
 
+# def plate(p, s, parts):
+#     """Optional: bed position (x, y) of each part's bounding-box front-left corner, instead of the automatic layout."""
+#     return {"part": (10.0, 10.0)}
+
+
+# def measure(p, s, parts):
+#     """Optional: numbers for `cad measure` while designing. Yield (label, value) or (label, shape_a, shape_b) for the
+#     gap or overlap between two shapes."""
+#     yield "part height", parts["part"].bounding_box().size.Z
+
+
 def features(p, s, parts):
     """Yield named callouts for the review app's labels and walkthrough. Use the words the user should use."""
     bb = parts["part"].bounding_box()
