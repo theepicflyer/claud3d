@@ -118,7 +118,7 @@ pub enum Button {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Gesture {
-    Pending { button: Button, shift: bool, ctrl: bool },
+    Pending { button: Button, shift: bool, primary: bool },
     Rotate,
     Pan,
 }
@@ -687,22 +687,21 @@ impl App {
         true
     }
 
-    /// A viewport drag, as in Bambu Studio and the browser app: left rotates, right and middle pan,
-    /// Ctrl+right rotates, and Shift turns a left-drag into a pan (for trackpads). A left click that
-    /// stays within the slop is a click for the current tool; with Ctrl or Shift a measure click
-    /// places its point without snapping, as Ctrl+click does in the browser app.
-    pub fn drag(&mut self, phase: rune::Phase, p: Vec2, travel: Vec2, button: Button, shift: bool, ctrl: bool) {
+    /// A viewport drag, as in Bambu Studio and the browser app: left rotates, right and middle pan.
+    /// Ctrl/Cmd+right rotates, and Shift turns a left-drag into a pan for trackpads. A left click within
+    /// the slop uses the current tool; Ctrl/Cmd or Shift makes a measure click place its point freely.
+    pub fn drag(&mut self, phase: rune::Phase, p: Vec2, travel: Vec2, button: Button, shift: bool, primary: bool) {
         match phase {
             rune::Phase::Down => {
-                self.gesture = Some(Gesture::Pending { button, shift, ctrl });
+                self.gesture = Some(Gesture::Pending { button, shift, primary });
                 self.drag_last = Vec2::ZERO;
             }
             rune::Phase::Move => {
                 let g = match self.gesture {
-                    Some(Gesture::Pending { button, shift, ctrl }) if travel.length() > 3.0 => {
+                    Some(Gesture::Pending { button, shift, primary }) if travel.length() > 3.0 => {
                         let g = match button {
                             Button::Left if !shift => Gesture::Rotate,
-                            Button::Right if ctrl => Gesture::Rotate,
+                            Button::Right if primary => Gesture::Rotate,
                             _ => Gesture::Pan,
                         };
                         self.gesture = Some(g);
@@ -721,8 +720,8 @@ impl App {
                 }
             }
             rune::Phase::Up => {
-                if let Some(Gesture::Pending { button: Button::Left, shift, ctrl }) = self.gesture {
-                    self.click(p, shift || ctrl);
+                if let Some(Gesture::Pending { button: Button::Left, shift, primary }) = self.gesture {
+                    self.click(p, shift || primary);
                 }
                 self.gesture = None;
             }
@@ -1015,12 +1014,12 @@ mod tests {
             (Button::Right, false, false, Gesture::Pan),
             (Button::Right, false, true, Gesture::Rotate),
         ];
-        for (button, shift, ctrl, want) in cases {
+        for (button, shift, primary, want) in cases {
             let p = Vec2::new(600.0, 400.0);
-            s.drag(rune::Phase::Down, p, Vec2::ZERO, button, shift, ctrl);
-            s.drag(rune::Phase::Move, p, Vec2::new(12.0, 0.0), button, shift, ctrl);
-            assert_eq!(s.gesture, Some(want), "{button:?} shift={shift} ctrl={ctrl}");
-            s.drag(rune::Phase::Up, p, Vec2::new(12.0, 0.0), button, shift, ctrl);
+            s.drag(rune::Phase::Down, p, Vec2::ZERO, button, shift, primary);
+            s.drag(rune::Phase::Move, p, Vec2::new(12.0, 0.0), button, shift, primary);
+            assert_eq!(s.gesture, Some(want), "{button:?} shift={shift} primary={primary}");
+            s.drag(rune::Phase::Up, p, Vec2::new(12.0, 0.0), button, shift, primary);
             assert_eq!(s.gesture, None);
         }
         // Only a left click uses the tool; a right or middle click in place does nothing.

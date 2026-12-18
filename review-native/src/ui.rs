@@ -51,7 +51,7 @@ fn viewport(s: &App) -> El {
                 _ => Button::Left,
             };
             let m = tx.mods();
-            s.drag(d.phase, Vec2::new(d.x, d.y), Vec2::new(d.dx, d.dy), button, m.shift, m.ctrl);
+            s.drag(d.phase, Vec2::new(d.x, d.y), Vec2::new(d.dx, d.dy), button, m.shift, m.cmd);
             if d.phase == rune::Phase::Move {
                 s.hover = None;
             }
@@ -328,7 +328,7 @@ fn bottom_bar(s: &App, l: &Look) -> El {
         }
         any = true;
     } else if s.mode == Mode::Measure {
-        let hint = if s.measure.len() == 1 { "Click the second point" } else { "Click a point to measure from. Ctrl- or Shift-click places it freely." };
+        let hint = if s.measure.len() == 1 { "Click the second point" } else { "Click a point to measure from. Ctrl/Cmd- or Shift-click places it freely." };
         readout = readout.child(text(hint).font(BODY).color(l.sub));
         any = true;
     } else if s.mode == Mode::Pin {
@@ -410,7 +410,7 @@ fn help(s: &App, l: &Look) -> El {
     let rows = [
         ("Left-drag", "Rotate"),
         ("Right- or middle-drag", "Pan"),
-        ("Ctrl+right-drag", "Rotate"),
+        ("Ctrl/Cmd+right-drag", "Rotate"),
         ("Shift-drag", "Pan (trackpad)"),
         ("Wheel", "Zoom toward the pointer"),
         ("Space", "Navigate / last tool"),

@@ -8,27 +8,19 @@ description = "Experimental native review app for claud3d, built with Rune"
 
 [dependencies]
 # `tooling` keeps the headless flags (--snap, --script, --scene) in release builds.
-rune = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650", features = ["tooling"] }
-wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "metal", "wgsl"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d525746df3cf35fdf6750bd2aba2d673360559ea", default-features = false, features = [
+    # Headless screenshots/scripts in release builds, plus the UI and custom WGSL compositor.
+    "tooling", "text-full", "text-edit", "embedded-fonts", "png", "layer-effects",
+    "wgsl-compiler", "metal-backend", "metal-wgsl-compiler",
+    # Desktop window systems. These features are inert on other platforms.
+    "x11", "wayland-csd-title",
+] }
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.30"
-serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 png = "0.18"
 base64 = "0.22"
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-wgpu = { version = "30", default-features = false, features = ["vulkan", "dx12"] }
-
 [profile.release]
 codegen-units = 16
 incremental = true
-
-# Cargo doesn't inherit [patch.crates-io] from a git dependency. Keep this list and rev in step with
-# Rune's root Cargo.toml at the pinned rev (see Rune's crates/rune/README.md, "Bumping Rune").
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "1bd11680d25321dcfab328544fbe3b70c85b9650" }

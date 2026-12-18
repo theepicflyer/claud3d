@@ -9,7 +9,7 @@ use base64::Engine;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use rune::compose::DeviceKey;
-use rune::{Compositor, Frame};
+use rune::{Compositor, Frame, wgpu};
 
 use crate::app::{App, Layout, MARGIN, SIDEBAR_W, Shared, Shot};
 use crate::data::Scene;
@@ -141,6 +141,7 @@ fn premul_blend() -> wgpu::BlendState {
 
 impl Res {
     fn new(device: &wgpu::Device, key: DeviceKey) -> Res {
+        rune::gpu::register_wgsl_compiler();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()) });
         let blit_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("blit"), source: wgpu::ShaderSource::Wgsl(include_str!("blit.wgsl").into()) });
         let ubo = |binding: u32, vis: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
@@ -505,6 +506,12 @@ fn downscale(rgba: &[u8], w: u32, h: u32, max_w: u32) -> (u32, u32, Vec<u8>) {
 impl Compositor<App> for Gfx {
     fn animating(&self) -> bool {
         self.pending.is_some()
+    }
+
+    fn release_gpu(&mut self) {
+        // Windows cannot recreate a D3D12 device while resources from the old one are alive.
+        self.res = None;
+        self.pending = None;
     }
 
     fn render(&mut self, f: &mut Frame<'_, App>) {
