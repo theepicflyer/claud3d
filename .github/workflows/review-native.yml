@@ -2,6 +2,7 @@ name: review-native
 
 on:
   push:
+    branches: [main]
     paths:
       - "review-native/**"
       - ".github/workflows/review-native.yml"
