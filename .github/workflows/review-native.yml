@@ -1,0 +1,36 @@
+name: review-native
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "review-native/**"
+      - ".github/workflows/review-native.yml"
+  pull_request:
+    paths:
+      - "review-native/**"
+      - ".github/workflows/review-native.yml"
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: review-native
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Check
+        run: cargo check --locked
+      - name: Test
+        run: cargo test --locked
+      - name: Build release
+        run: cargo build --release --locked
