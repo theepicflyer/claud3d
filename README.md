@@ -4,7 +4,7 @@ Design 3D-printed parts by talking to Claude.
 
 Describe the part you need. [Claude Code](https://claude.com/claude-code) models it in [build123d](https://github.com/gumyr/build123d), checks that it will print, shows it to you in your browser, and slices it for your printer.
 
-<!-- Demo video goes here. -->
+https://github.com/user-attachments/assets/287e707a-15bb-4a61-964f-831e889ba817
 
 ![The review app showing a cutting-board stand on the print plate, with feature labels on the model and the build report in the sidebar](docs/images/review.png)
 
