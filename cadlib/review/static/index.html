@@ -12,49 +12,60 @@
 </head>
 <body>
 <div id="app">
-  <main id="stage">
+  <main id="stage" class="mode-pin">
     <canvas id="gl"></canvas>
     <canvas id="overlay"></canvas>
     <div id="labels"></div>
-    <div id="snap" class="snap" hidden></div>
-    <div id="hud">
-      <div id="toolbar">
-        <div class="group" id="modes">
-          <button data-mode="nav" class="on" title="Left-drag rotates, like Bambu Studio. Space switches between this and the last tool; Esc comes back here."><kbd>Space</kbd> Navigate</button>
-          <button data-mode="pin" title="Pin a comment to a point (1)"><kbd>1</kbd> Pin</button>
-          <button data-mode="circle" title="Circle an area and comment on it (2)"><kbd>2</kbd> Circle</button>
-          <button data-mode="measure" title="Measure between two points (3)"><kbd>3</kbd> Measure</button>
+    <div id="toolbar" class="float" role="toolbar" aria-label="Tools">
+      <button data-mode="pin" class="on" title="Click the model to pin a comment. Drag to rotate. (1)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.5s-6.5-6-6.5-11.5a6.5 6.5 0 0 1 13 0c0 5.5-6.5 11.5-6.5 11.5z"/><circle cx="12" cy="10" r="2.4"/></svg>
+        <span>Pin</span><kbd>1</kbd></button>
+      <button data-mode="circle" title="Drag a circle around an area to comment on it. Ctrl+right-drag rotates. (2)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke-dasharray="3.2 2.6"/></svg>
+        <span>Circle</span><kbd>2</kbd></button>
+      <button data-mode="measure" title="Click two points to measure. Drag to rotate. (3)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 16.5 16.5 3.5l4 4-13 13z"/><path d="M7.5 12.5l2 2M10.5 9.5l1.5 1.5M13.5 6.5l2 2"/></svg>
+        <span>Measure</span><kbd>3</kbd></button>
+    </div>
+    <div id="banner" hidden></div>
+    <div id="nav">
+      <canvas id="navcube"></canvas>
+      <div class="float nav-panel">
+        <div class="nav-row">
+          <button id="view-home" title="Iso view of the whole model">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4.5l8 7"/><path d="M6.5 10v9.5h11V10"/></svg>Home</button>
+          <button id="view-fit" title="Fit the model in view (F)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Fit</button>
         </div>
-        <div class="group" id="layouts" title="Tab switches between Plate and Assembly">
-          <button data-layout="print" class="on" title="Parts as laid out on the build plate (Tab)"><kbd>Tab</kbd> Plate</button>
-          <button data-layout="assembly" title="Parts in assembled positions (Tab)">Assembly</button>
+        <div class="nav-row">
+          <span class="nav-label">Section</span>
+          <div class="sec-axes">
+            <button data-axis="x" title="Cut across X">X</button><button data-axis="y" title="Cut across Y">Y</button><button data-axis="z" title="Cut across Z">Z</button>
+          </div>
         </div>
-        <div class="group" id="cams">
-          <button data-cam="iso">Iso</button>
-          <button data-cam="front">Front</button>
-          <button data-cam="right">Right</button>
-          <button data-cam="top">Top</button>
-          <button data-cam="fit" title="Fit view (F)"><kbd>F</kbd> Fit</button>
+        <div id="sec-ctl" hidden>
+          <input id="sec-pos" type="range" min="0" max="1000" value="500" aria-label="Section position">
+          <div class="nav-row">
+            <span id="sec-val"></span>
+            <button id="sec-flip" title="Flip which side is kept">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20V4M8 4 4.5 7.5M8 4l3.5 3.5M16 4v16M16 20l-3.5-3.5M16 20l3.5-3.5"/></svg>Flip</button>
+          </div>
         </div>
-        <div class="group" id="section">
-          <label>Section
-            <select id="sec-axis">
-              <option value="">off</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
-            </select>
-          </label>
-          <input id="sec-pos" type="range" min="0" max="1000" value="500" disabled>
-          <button id="sec-flip" title="Flip which side is kept" disabled>Flip</button>
-        </div>
-      </div>
-      <div id="banner" hidden></div>
-      <div id="readout">
-        <div id="cursor-out" hidden></div>
-        <div id="measure-out" hidden></div>
       </div>
     </div>
+    <div id="layouts" class="float" title="Tab switches between Plate and Assembly">
+      <button data-layout="print" class="on" title="Parts as laid out on the build plate (Tab)">Plate</button>
+      <button data-layout="assembly" title="Parts in assembled positions (Tab)">Assembly</button>
+      <kbd>Tab</kbd>
+    </div>
+    <div id="corner">
+      <div id="readout">
+        <div id="measure-out" class="float" hidden></div>
+        <div id="cursor-out" class="float" hidden></div>
+      </div>
+      <button id="help-btn" class="float" title="Controls and shortcuts (?)"><span class="q">?</span>Controls</button>
+    </div>
     <div id="tour" hidden></div>
-    <button id="help-btn" title="Controls and shortcuts (?)"><kbd>?</kbd> Controls</button>
-    <canvas id="triad" width="92" height="92"></canvas>
   </main>
   <aside id="side">
     <header>
@@ -123,22 +134,24 @@
           <dt>Left-drag</dt><dd>Rotate</dd>
           <dt>Right-drag</dt><dd>Pan</dd>
           <dt>Wheel</dt><dd>Zoom</dd>
-          <dt>Ctrl + right-drag</dt><dd>Rotate in a tool</dd>
+          <dt>Click</dt><dd>Pin or measure</dd>
+          <dt>Ctrl + click</dt><dd>Place without snapping</dd>
+          <dt>Ctrl + right-drag</dt><dd>Rotate while circling</dd>
         </dl>
       </section>
       <section>
         <h3>Tools</h3>
         <dl>
-          <dt><kbd>Space</kbd></dt><dd>Navigate / last tool</dd>
-          <dt><kbd>1</kbd></dt><dd>Pin</dd>
-          <dt><kbd>2</kbd></dt><dd>Circle</dd>
+          <dt><kbd>1</kbd></dt><dd>Pin a comment</dd>
+          <dt><kbd>2</kbd></dt><dd>Circle an area</dd>
           <dt><kbd>3</kbd></dt><dd>Measure</dd>
-          <dt><kbd>Esc</kbd></dt><dd>Cancel</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Cancel, then back to Pin</dd>
         </dl>
       </section>
       <section>
         <h3>View</h3>
         <dl>
+          <dt>View cube</dt><dd>Click a face, edge or corner; drag to orbit</dd>
           <dt><kbd>Tab</kbd></dt><dd>Plate / Assembly</dd>
           <dt><kbd>F</kbd></dt><dd>Fit</dd>
           <dt class="arrows">← →</dt><dd>Walkthrough</dd>
