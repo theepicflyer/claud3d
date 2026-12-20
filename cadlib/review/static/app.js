@@ -1427,10 +1427,9 @@ function setSideHidden(hidden) {
 }
 applySide();
 window.addEventListener('resize', applySide);
-$('side-toggle').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); setSideHidden(!prefs.sideHidden); });
-$('side-toggle').addEventListener('pointerdown', (e) => e.stopPropagation());
+$('side-toggle').addEventListener('click', (e) => { e.currentTarget.blur(); setSideHidden(!prefs.sideHidden); });
 $('side-handle').addEventListener('dblclick', (e) => {
-  if (prefs.sideHidden || e.target.closest('#side-toggle')) return;
+  if (prefs.sideHidden) return;
   delete prefs.sideWidth;
   savePrefs();
   applySide();

@@ -190,7 +190,7 @@ Findings that have locations list them underneath, in the part's print frame (th
 - **Tab** switches between Plate and Assembly. Each layout keeps its own camera.
 - **Controls window:** lists the mouse controls and shortcuts. It opens on the first visit only; the Controls button at the bottom right and `?` bring it back.
 - **Open in Bambu Studio** (under the build info, or B) opens the latest sliced project, like `cad open`.
-- **Sidebar:** Parts, Report and Features collapse; Comments stays open. Drag its left edge to resize it (double-click resets the width). The tab on that edge, or S, hides and shows it; a new comment shows it again.
+- **Sidebar:** Parts, Report and Features collapse; Comments stays open. Drag its left edge to resize it (double-click resets the width). The button at its top right, or S, folds it to a thin strip and back; a new comment opens it again.
   - Parts: click a name to show only that part, again to show all.
   - Report: slice time and filament, requirements from `check()`, printability findings per part (identical parts share an entry) with clickable locations, and the gaps between assembled parts, closest first.
   - Which sections are open, the sidebar's width and visibility, and whether the Controls window was seen are kept in a cookie, so they carry across projects (each project's server has its own port, and so its own local storage).
