@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from '/static/vendor/OrbitControls.js';
 import { STLLoader } from '/static/vendor/STLLoader.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from '/static/vendor/three-mesh-bvh.module.js';
+import { NavCube } from '/static/navcube.js';
 
 // Picking, snapping and label occlusion raycast every frame; brute force against 100k+ triangle meshes stalls the frame.
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -9,6 +10,7 @@ THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
 const PALETTE = [0x5a8cdc, 0xeb963c, 0x6eb96e, 0xd25a6e, 0xa078c8, 0x78bec8];
+const HIGHLIGHT = '#d9731a';
 const COLORS = { draft: 0xd9731a, open: 0x2f6fd6, resolved: 0x8a8a8f, measure: 0x222222, feature: 0x139c8c, locate: 0xc2255c };
 const AXIS_COLORS = { x: 0xd23c3c, y: 0x2e9b45, z: 0x2f6fd6 };
 const $ = (id) => document.getElementById(id);
@@ -17,7 +19,7 @@ const fmt = (v) => '(' + v.map((x) => x.toFixed(1)).join(', ') + ')';
 
 const state = {
   project: null, view: null, builtAt: null, threads: [], version: null, connected: true,
-  layout: 'print', mode: 'nav', tool: 'pin', showResolved: false,
+  layout: 'print', mode: 'pin', showResolved: false,
   parts: {},          // key -> {name, key, group, front, back, edges, color, frame, visible}
   drafts: [],         // {key, anchor, camera, text, screenshot}
   replies: {},        // thread id -> {text, status}
@@ -43,13 +45,16 @@ camera.up.set(0, 0, 1);
 camera.position.set(250, -250, 200);
 scene.add(camera);
 // Mouse navigation follows Bambu Studio: left-drag rotates, right- or middle-drag pans, the wheel zooms to the view center.
-// The comment tools take over the left button (see setMode); OrbitControls turns Ctrl+right-drag into rotate.
+// A left click without a drag pins or measures. Circle takes over the left button (see setMode); OrbitControls turns
+// Ctrl+right-drag into rotate.
 const ROTATE_DEG_PER_PX = 0.8;
 const ZOOM_PER_NOTCH = 1.1;
 const controls = new OrbitControls(camera, canvas);
 controls.screenSpacePanning = true;
 controls.enableZoom = false;
 controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+controls.addEventListener('start', () => { tween = null; });
+const navCube = new NavCube($('navcube'), { onPick: turnTo, onOrbit: orbitBy });
 scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.7));
 const headlight = new THREE.DirectionalLight(0xffffff, 1.5);
 headlight.position.set(0.4, 0.6, 1);
@@ -73,7 +78,8 @@ function resize() {
   // OrbitControls turns a drag of one canvas height into rotateSpeed full turns; Bambu turns a fixed angle per pixel.
   controls.rotateSpeed = (h * THREE.MathUtils.degToRad(ROTATE_DEG_PER_PX)) / (2 * Math.PI);
 }
-window.addEventListener('resize', resize);
+// The stage changes size with the window and with the sidebar's width.
+new ResizeObserver(resize).observe(stage);
 
 function sceneBox(visibleOnly = true) {
   const box = new THREE.Box3();
@@ -111,6 +117,7 @@ function makePart(name, key, geom, color, frame, topo) {
 }
 
 function disposePart(p) {
+  clearFaceHighlight(p);
   world.remove(p.group);
   p.front.geometry.disposeBoundsTree();
   p.front.geometry.dispose();
@@ -140,6 +147,9 @@ async function loadParts(view) {
   }
   for (const p of Object.values(state.parts)) if (p.key in visible) p.visible = visible[p.key];
   applyLayout();
+  // Face highlighting needs each mesh's triangle adjacency; build it while idle so the first hover doesn't stall.
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+  for (const p of Object.values(state.parts)) idle(() => { if (state.parts[p.key] === p) partAdjacency(p); });
 }
 
 function applyLayout() {
@@ -223,21 +233,29 @@ const V3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
 function prepTopo(t) {
   const pts = [];
   const segs = [];
+  const edges = []; // polyline per B-rep edge, for highlighting
+  const centers = new Map();
   for (const v of t.vertices) pts.push({ kind: 'vertex', p: V3(v) });
   for (const e of t.edges) {
-    if (e.t === 'line') {
-      const a = V3(e.a), b = V3(e.b);
-      pts.push({ kind: 'midpoint', p: a.clone().add(b).multiplyScalar(0.5), info: { len: e.len } });
-      segs.push({ a, b, edge: e });
-    } else {
-      const ps = e.pts.map(V3);
-      for (let k = 0; k < ps.length - 1; k++) segs.push({ a: ps[k], b: ps[k + 1], edge: e });
-      if (e.t === 'circle') pts.push({ kind: 'center', p: V3(e.c), info: { r: e.r, full: e.full } });
+    const ei = edges.length;
+    const ps = e.t === 'line' ? [V3(e.a), V3(e.b)] : e.pts.map(V3);
+    edges.push(ps);
+    for (let k = 0; k < ps.length - 1; k++) segs.push({ a: ps[k], b: ps[k + 1], edge: e, ei });
+    if (e.t === 'line') pts.push({ kind: 'midpoint', p: ps[0].clone().add(ps[1]).multiplyScalar(0.5), info: { len: e.len }, eis: [ei] });
+    if (e.t === 'circle') {
+      // Arcs of one circle share a center; it snaps once and highlights them all.
+      const key = `${e.c.join(',')},${e.r}`;
+      const c = centers.get(key);
+      if (c) { c.eis.push(ei); c.info.full ||= e.full; } else {
+        const pt = { kind: 'center', p: V3(e.c), info: { r: e.r, full: e.full }, eis: [ei] };
+        centers.set(key, pt);
+        pts.push(pt);
+      }
     }
   }
   const planes = t.faces.filter((f) => f.t === 'plane').map((f) => ({ n: V3(f.n), d: f.d }));
   const cyls = t.faces.filter((f) => f.t === 'cyl').map((f) => ({ o: V3(f.o), dir: V3(f.dir).normalize(), r: f.r }));
-  return { pts, segs, planes, cyls };
+  return { pts, segs, edges, planes, cyls };
 }
 function refreshWorldTopo(p) {
   if (!p.topo) return;
@@ -245,6 +263,7 @@ function refreshWorldTopo(p) {
   p.worldTopo = {
     pts: p.topo.pts.map((c) => ({ ...c, w: c.p.clone().applyMatrix4(M) })),
     segs: p.topo.segs.map((sg) => ({ ...sg, wa: sg.a.clone().applyMatrix4(M), wb: sg.b.clone().applyMatrix4(M) })),
+    edges: p.topo.edges.map((ps) => ps.map((q) => q.clone().applyMatrix4(M))),
   };
 }
 
@@ -266,24 +285,36 @@ function unoccluded(w) {
   }
   return true;
 }
+const onCylinder = (c, v) => {
+  const w = v.clone().sub(c.o);
+  return Math.abs(w.sub(c.dir.clone().multiplyScalar(w.dot(c.dir))).length() - c.r) < Math.max(0.05, c.r * 0.01);
+};
 function faceInfo(part, local, normal) {
   if (!part.topo) return null;
   for (const pl of part.topo.planes) {
-    if (pl.n.dot(normal) > 0.995 && Math.abs(pl.n.dot(local) - pl.d) < 0.02) return { type: 'plane', n: pl.n.clone() };
+    if (pl.n.dot(normal) > 0.995 && Math.abs(pl.n.dot(local) - pl.d) < 0.02) return { type: 'plane', n: pl.n.clone(), d: pl.d };
   }
   for (const c of part.topo.cyls) {
-    const v = local.clone().sub(c.o);
-    const radial = v.sub(c.dir.clone().multiplyScalar(v.dot(c.dir))).length();
-    if (Math.abs(radial - c.r) < Math.max(0.05, c.r * 0.01)) return { type: 'cylinder', r: c.r };
+    if (onCylinder(c, local)) return { type: 'cylinder', r: c.r, cyl: c };
   }
   return null;
 }
 function hitResult(kind, part, world, extra = {}) {
   return { kind, part, world, local: part.group.worldToLocal(world.clone()), ...extra };
 }
+// A snapped point has no surface normal of its own: use the face under the cursor, or else face the camera.
+function viewNormal(part, world) {
+  const inv = part.group.matrixWorld.clone().invert();
+  return camera.position.clone().sub(world).transformDirection(inv);
+}
+function facePick(x, y) {
+  const raw = pick(x, y);
+  return raw && { ...raw, kind: 'face', face: faceInfo(raw.part, raw.local, raw.normal) };
+}
 // Best snap under the cursor: vertex > circle center > edge midpoint > nearest point on an edge > face.
 function snapAt(x, y) {
   const raw = pick(x, y);
+  const normalFor = (part, w) => (raw && raw.part === part ? raw.normal.clone() : viewNormal(part, w));
   const cands = [];
   for (const part of visibleParts()) {
     for (const c of part.worldTopo?.pts || []) {
@@ -296,7 +327,7 @@ function snapAt(x, y) {
   }
   cands.sort((a, b) => SNAP_RANK[a.c.kind] - SNAP_RANK[b.c.kind] || a.d - b.d);
   for (const { c, part } of cands.slice(0, 8)) {
-    if (unoccluded(c.w)) return hitResult(c.kind, part, c.w.clone(), { info: c.info });
+    if (unoccluded(c.w)) return hitResult(c.kind, part, c.w.clone(), { info: c.info, eis: c.eis, normal: normalFor(part, c.w) });
   }
   raycaster.setFromCamera(ndc(x, y), camera);
   const ray = raycaster.ray.clone();
@@ -316,7 +347,8 @@ function snapAt(x, y) {
     ray.distanceSqToSegment(best.sg.wa, best.sg.wb, undefined, onSeg);
     if ((!section.axis || clipPlane.distanceToPoint(onSeg) >= -1e-6) && unoccluded(onSeg)) {
       const e = best.sg.edge;
-      return hitResult('edge', best.part, onSeg, { info: e.t === 'circle' ? { r: e.r } : e.t === 'line' ? { len: e.len } : {} });
+      return hitResult('edge', best.part, onSeg, { info: e.t === 'circle' ? { r: e.r } : e.t === 'line' ? { len: e.len } : {},
+        eis: [best.sg.ei], normal: normalFor(best.part, onSeg) });
     }
   }
   if (!raw) return null;
@@ -334,34 +366,229 @@ function snapLabel(sn) {
   if (sn.kind === 'center') return `center${dia}`;
   return sn.kind;
 }
-function showSnap(sn) {
-  const el = $('snap');
-  if (!sn || sn.kind === 'face') { el.hidden = true; return; }
-  const r = stage.getBoundingClientRect();
-  const sc = toScreen(sn.world);
-  el.hidden = false;
-  el.className = `snap ${sn.kind}`;
-  el.style.left = `${sc.x - r.left}px`;
-  el.style.top = `${sc.y - r.top}px`;
-  el.dataset.label = snapLabel(sn);
+
+// ---------- hover highlight ----------
+// What a click would pin or measure: the face under the cursor is tinted, and a snapped edge or circle is
+// traced on the overlay with a marker at the snap point. Faces are grown across the mesh from the hovered
+// triangle: on a known plane or cylinder while triangles stay on it, elsewhere while the surface stays smooth.
+function partAdjacency(part) {
+  if (part.adj) return part.adj;
+  const g = part.front.geometry;
+  const pos = g.attributes.position.array;
+  const idx = g.index ? g.index.array : null;
+  const ntri = idx ? idx.length / 3 : pos.length / 9;
+  const corner = (t, k) => (idx ? idx[3 * t + k] : 3 * t + k);
+  const ids = new Map();
+  const vid = new Int32Array(ntri * 3);
+  for (let t = 0; t < ntri; t++) {
+    for (let k = 0; k < 3; k++) {
+      const v = corner(t, k);
+      const key = `${Math.round(pos[3 * v] * 1e3)},${Math.round(pos[3 * v + 1] * 1e3)},${Math.round(pos[3 * v + 2] * 1e3)}`;
+      let id = ids.get(key);
+      if (id === undefined) { id = ids.size; ids.set(key, id); }
+      vid[3 * t + k] = id;
+    }
+  }
+  const nv = ids.size;
+  const open = new Map();
+  const nb = new Int32Array(ntri * 3).fill(-1);
+  for (let t = 0; t < ntri; t++) {
+    for (let k = 0; k < 3; k++) {
+      const a = vid[3 * t + k], b = vid[3 * t + (k + 1) % 3];
+      const key = a < b ? a * nv + b : b * nv + a;
+      const other = open.get(key);
+      if (other === undefined) open.set(key, 3 * t + k);
+      else { nb[3 * t + k] = Math.floor(other / 3); nb[other] = t; open.delete(key); }
+    }
+  }
+  const nrm = new Float32Array(ntri * 3);
+  const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+  for (let t = 0; t < ntri; t++) {
+    va.fromArray(pos, 3 * corner(t, 0)); vb.fromArray(pos, 3 * corner(t, 1)); vc.fromArray(pos, 3 * corner(t, 2));
+    vc.sub(vb); vb.sub(va);
+    vb.cross(vc).normalize().toArray(nrm, 3 * t);
+  }
+  part.adj = { ntri, pos, corner, nb, nrm };
+  return part.adj;
+}
+function faceTriangles(part, start, face) {
+  const A = partAdjacency(part);
+  const n = new THREE.Vector3(), v = new THREE.Vector3();
+  const vert = (t, k) => v.fromArray(A.pos, 3 * A.corner(t, k));
+  const normal = (t) => n.fromArray(A.nrm, 3 * t);
+  const onKnownFace = (t) => {
+    for (const pl of part.topo?.planes || []) {
+      if (normal(t).dot(pl.n) > 0.995 && Math.abs(pl.n.dot(vert(t, 0)) - pl.d) < 0.02) return true;
+    }
+    return false;
+  };
+  let accept;
+  if (face?.type === 'plane') {
+    accept = (t) => normal(t).dot(face.n) > 0.995 && [0, 1, 2].every((k) => Math.abs(face.n.dot(vert(t, k)) - face.d) < 0.02);
+  } else if (face?.type === 'cylinder') {
+    accept = (t) => Math.abs(normal(t).dot(face.cyl.dir)) < 0.2 && [0, 1, 2].every((k) => onCylinder(face.cyl, vert(t, k)));
+  } else {
+    accept = (t, from) => {
+      const nt = normal(t).clone();
+      return nt.dot(normal(from)) > 0.94 && !onKnownFace(t);
+    };
+  }
+  const seen = new Uint8Array(A.ntri);
+  const out = [start];
+  seen[start] = 1;
+  for (let i = 0; i < out.length && out.length < 400000; i++) {
+    const t = out[i];
+    for (let k = 0; k < 3; k++) {
+      const u = A.nb[3 * t + k];
+      if (u < 0 || seen[u]) continue;
+      seen[u] = 1;
+      if (accept(u, t)) out.push(u);
+    }
+  }
+  return { tris: out, set: new Set(out) };
+}
+function clearFaceHighlight(part) {
+  const hl = part?.faceHl;
+  if (!hl) return;
+  part.group.remove(hl.mesh);
+  hl.mesh.geometry.dispose();
+  hl.mesh.material.dispose();
+  part.faceHl = null;
+}
+function setFaceHighlight(sn) {
+  const keep = sn?.kind === 'face' && sn.tri !== undefined ? sn.part : null;
+  for (const p of Object.values(state.parts)) if (p !== keep) clearFaceHighlight(p);
+  if (!keep || keep.faceHl?.set.has(sn.tri)) return;
+  clearFaceHighlight(keep);
+  const { tris, set } = faceTriangles(keep, sn.tri, sn.face);
+  const A = keep.adj;
+  const arr = new Float32Array(tris.length * 9);
+  tris.forEach((t, i) => {
+    for (let k = 0; k < 3; k++) {
+      const v = 3 * A.corner(t, k);
+      arr.set([A.pos[v], A.pos[v + 1], A.pos[v + 2]], 9 * i + 3 * k);
+    }
+  });
+  // Outline: triangle sides whose neighbour is not on the face.
+  const outline = [];
+  for (const t of tris) {
+    for (let k = 0; k < 3; k++) {
+      const u = A.nb[3 * t + k];
+      if (u >= 0 && set.has(u)) continue;
+      const a = 3 * A.corner(t, k), b = 3 * A.corner(t, (k + 1) % 3);
+      outline.push(new THREE.Vector3(A.pos[a], A.pos[a + 1], A.pos[a + 2]), new THREE.Vector3(A.pos[b], A.pos[b + 1], A.pos[b + 2]));
+    }
+  }
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  // Additive, so the face lightens whatever colour the part is.
+  const mesh = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({
+    color: 0x5c3f22, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: clipList() }));
+  mesh.userData.hoverHl = true;
+  mesh.renderOrder = 2;
+  keep.group.add(mesh);
+  keep.faceHl = { mesh, set, outline };
+}
+function setHover(sn) {
+  state.hoverSnap = sn;
+  setFaceHighlight(state.mode === 'circle' ? null : sn);
+}
+function drawHover(px, scr) {
+  const sn = state.hoverSnap;
+  if (!sn || state.mode === 'circle' || tween || (sn.kind === 'face' && !sn.part.faceHl)) return false;
+  const halo = (draw) => {
+    octx.strokeStyle = 'rgba(255,255,255,.95)';
+    octx.lineWidth = 5.5 * px;
+    draw(); octx.stroke();
+    octx.strokeStyle = HIGHLIGHT;
+    octx.lineWidth = 3 * px;
+    draw(); octx.stroke();
+  };
+  octx.lineCap = 'round';
+  octx.lineJoin = 'round';
+  const outline = sn.kind === 'face' && sn.part.faceHl?.outline;
+  if (outline) {
+    const M = sn.part.group.matrixWorld;
+    const w = new THREE.Vector3();
+    octx.strokeStyle = HIGHLIGHT;
+    octx.lineWidth = 2 * px;
+    octx.beginPath();
+    for (let i = 0; i < outline.length; i += 2) {
+      const a = scr(w.copy(outline[i]).applyMatrix4(M)), b = scr(w.copy(outline[i + 1]).applyMatrix4(M));
+      if (a[2] || b[2] || (section.axis && clipPlane.distanceToPoint(w) < 0)) continue;
+      octx.moveTo(a[0], a[1]); octx.lineTo(b[0], b[1]);
+    }
+    octx.stroke();
+    return true;
+  }
+  for (const ei of sn.eis || []) {
+    const ps = sn.part.worldTopo?.edges[ei];
+    if (!ps) continue;
+    const pts = ps.map(scr);
+    if (pts.some((q) => q[2])) continue;
+    halo(() => { octx.beginPath(); pts.forEach(([x, y], i) => (i ? octx.lineTo(x, y) : octx.moveTo(x, y))); });
+  }
+  if (sn.kind === 'face') return true;
+  const [x, y, behind] = scr(sn.world);
+  if (behind) return true;
+  octx.lineWidth = 2 * px;
+  octx.strokeStyle = '#fff';
+  octx.fillStyle = HIGHLIGHT;
+  octx.beginPath();
+  if (sn.kind === 'midpoint') {
+    const r = 6 * px;
+    octx.moveTo(x, y - r); octx.lineTo(x + r, y); octx.lineTo(x, y + r); octx.lineTo(x - r, y); octx.closePath();
+  } else {
+    octx.arc(x, y, (sn.kind === 'edge' ? 4 : 5.5) * px, 0, 2 * Math.PI);
+  }
+  octx.fill(); octx.stroke();
+  if (sn.kind === 'center') {
+    const r = 10 * px;
+    octx.strokeStyle = HIGHLIGHT;
+    octx.lineWidth = 1.5 * px;
+    octx.beginPath();
+    octx.moveTo(x - r, y); octx.lineTo(x + r, y); octx.moveTo(x, y - r); octx.lineTo(x, y + r);
+    octx.stroke();
+  }
+  return true;
 }
 
 // ---------- camera ----------
-const VIEWS = { iso: [1, -1, 0.8], front: [0, -1, 0], right: [1, 0, 0], top: [0, -0.0001, 1] };
-function setView(name) {
+const ISO = [1, -1, 0.8];
+function setView(name, animate = true) {
   const b = sceneBox();
   if (b.isEmpty()) return;
   const center = b.getCenter(new THREE.Vector3());
   const radius = b.getSize(new THREE.Vector3()).length() / 2;
   const dir = name === 'fit'
     ? camera.position.clone().sub(controls.target).normalize()
-    : new THREE.Vector3(...VIEWS[name]).normalize();
+    : new THREE.Vector3(...ISO).normalize();
   const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
-  controls.target.copy(center);
-  camera.position.copy(center).addScaledVector(dir, dist);
   camera.near = Math.max(dist / 1000, 0.05);
   camera.far = dist * 20;
   camera.updateProjectionMatrix();
+  const pos = center.clone().addScaledVector(dir, dist);
+  if (animate) { flyTo(pos, center); return; }
+  tween = null;
+  controls.target.copy(center);
+  camera.position.copy(pos);
+  controls.update();
+}
+// Turn to look from a direction (a view cube face, edge or corner), keeping the target and zoom.
+function turnTo(d) {
+  const dir = d.clone();
+  // Straight down or up: lean a hair toward the front, so the view has +Y up (Top) or -Y up (Bottom).
+  if (!dir.x && !dir.y) dir.y = -1e-3;
+  dir.normalize();
+  const dist = camera.position.distanceTo(controls.target);
+  flyTo(controls.target.clone().addScaledVector(dir, dist), controls.target.clone());
+}
+function orbitBy(dx, dy) {
+  tween = null;
+  const a = THREE.MathUtils.degToRad(ROTATE_DEG_PER_PX);
+  controls._rotateLeft(dx * a);
+  controls._rotateUp(dy * a);
   controls.update();
 }
 const getCamera = () => ({ position: camera.position.toArray(), target: controls.target.toArray(), layout: state.layout });
@@ -375,10 +602,11 @@ function setLayout(layout) {
   state.layout = layout;
   applyLayout();
   if (layoutCams[layout]) goToCamera(layoutCams[layout]);
-  else setView('iso');
+  else setView('iso', false);
 }
 function goToCamera(c) {
   if (!c) return;
+  tween = null;
   if (c.layout && c.layout !== state.layout) { state.layout = c.layout; applyLayout(); }
   camera.position.fromArray(c.position);
   controls.target.fromArray(c.target);
@@ -388,20 +616,23 @@ function goToCamera(c) {
 // ---------- section ----------
 function updateSectionRange() {
   const axis = section.axis;
-  $('sec-pos').disabled = !axis;
-  $('sec-flip').disabled = !axis;
   for (const p of Object.values(state.parts)) {
-    for (const m of [p.front.material, p.back.material, p.edges.material]) {
+    const mats = [p.front.material, p.back.material, p.edges.material];
+    if (p.faceHl) mats.push(p.faceHl.mesh.material);
+    for (const m of mats) {
       m.clippingPlanes = clipList();
       m.needsUpdate = true;
     }
   }
-  if (!axis) return;
-  const b = sceneBox();
-  if (b.isEmpty()) return;
-  section.min = b.min[axis];
-  section.max = b.max[axis];
-  applySection();
+  if (axis) {
+    const b = sceneBox();
+    if (!b.isEmpty()) {
+      section.min = b.min[axis];
+      section.max = b.max[axis];
+      applySection();
+    }
+  }
+  renderSection();
 }
 function applySection() {
   const pos = section.min + (section.max - section.min) * section.t;
@@ -410,15 +641,25 @@ function applySection() {
   clipPlane.normal.copy(n);
   clipPlane.constant = section.flip ? pos : -pos;
 }
-$('sec-axis').addEventListener('change', (e) => {
-  section.axis = e.target.value;
+function renderSection() {
+  const axis = section.axis;
+  document.querySelectorAll('#section button[data-axis]').forEach((b) => b.classList.toggle('on', b.dataset.axis === axis));
+  $('sec-ctl').hidden = !axis;
+  if (axis) $('sec-val').textContent = `${axis.toUpperCase()} ${(section.min + (section.max - section.min) * section.t).toFixed(1)} mm`;
+  navCube?.setSection(axis, section.t, section.flip);
+}
+function setSectionAxis(axis) {
+  section.axis = axis;
   section.t = 0.5;
   $('sec-pos').value = 500;
   updateSectionRange();
   rebuildMarkers();
-});
-$('sec-pos').addEventListener('input', (e) => { section.t = e.target.value / 1000; applySection(); });
-$('sec-flip').addEventListener('click', () => { section.flip = !section.flip; applySection(); });
+}
+document.querySelectorAll('#section button[data-axis]').forEach((b) => b.addEventListener('click', () => {
+  setSectionAxis(section.axis === b.dataset.axis ? '' : b.dataset.axis);
+}));
+$('sec-pos').addEventListener('input', (e) => { section.t = e.target.value / 1000; applySection(); renderSection(); });
+$('sec-flip').addEventListener('click', () => { section.flip = !section.flip; applySection(); renderSection(); });
 
 // ---------- picking ----------
 function ndc(clientX, clientY) {
@@ -432,7 +673,7 @@ function pick(clientX, clientY) {
     if (section.axis && clipPlane.distanceToPoint(hit.point) < 0) continue;
     const part = state.parts[hit.object.userData.partKey];
     const local = part.group.worldToLocal(hit.point.clone());
-    return { part, world: hit.point.clone(), local, normal: hit.face.normal.clone().normalize() };
+    return { part, world: hit.point.clone(), local, normal: hit.face.normal.clone().normalize(), tri: hit.faceIndex };
   }
   return null;
 }
@@ -559,16 +800,21 @@ function drawLiveMeasure() {
   renderReadout();
 }
 
-// Measurement lines are drawn in screen space each frame so they stay thick and readable at any zoom.
-function drawMeasureOverlay() {
+// The hover highlight and measurement lines are drawn in screen space each frame so they stay thick and readable at any zoom.
+function drawOverlay() {
   if (lasso) return;
   octx.clearRect(0, 0, overlay.width, overlay.height);
-  const m = state.measure;
-  const b = m?.b || (m?.a && state.mode === 'measure' ? state.hoverSnap : null);
-  if (!m?.a || !b) return;
+  // Hidden when empty: Chromium can keep showing the last drawing after a frame that only clears the canvas.
+  overlay.style.visibility = paintOverlay() ? 'visible' : 'hidden';
+}
+function paintOverlay() {
   const px = devicePixelRatio;
   const r = canvas.getBoundingClientRect();
   const scr = (w) => { const p = w.clone().project(camera); return [(p.x + 1) / 2 * r.width * px, (1 - p.y) / 2 * r.height * px, p.z > 1]; };
+  const hover = drawHover(px, scr);
+  const m = state.measure;
+  const b = m?.b || (m?.a && state.mode === 'measure' ? state.hoverSnap : null);
+  if (!m?.a || !b) return hover;
   const A = m.a.world, B = b.world;
   const p1 = new THREE.Vector3(B.x, A.y, A.z), p2 = new THREE.Vector3(B.x, B.y, A.z);
   const legs = [[A, p1, '#d23c3c', B.x - A.x], [p1, p2, '#2e9b45', B.y - A.y], [p2, B, '#2f6fd6', B.z - A.z]];
@@ -596,7 +842,7 @@ function drawMeasureOverlay() {
   }
   octx.setLineDash([]);
   const [ax, ay, ab] = scr(A), [bx, by, bb] = scr(B);
-  if (ab || bb) return;
+  if (ab || bb) return true;
   octx.lineWidth = 3 * px;
   octx.strokeStyle = 'rgba(255,255,255,.9)';
   octx.beginPath(); octx.moveTo(ax, ay); octx.lineTo(bx, by); octx.stroke();
@@ -604,6 +850,7 @@ function drawMeasureOverlay() {
   octx.strokeStyle = '#1d1d1f';
   octx.beginPath(); octx.moveTo(ax, ay); octx.lineTo(bx, by); octx.stroke();
   tag((ax + bx) / 2, (ay + by) / 2, `${A.distanceTo(B).toFixed(2)} mm`, '#1d1d1f');
+  return true;
 }
 
 function measureResult(a, b) {
@@ -688,33 +935,6 @@ function renderReadout() {
   }
 }
 
-const triad = $('triad');
-const tctx = triad.getContext('2d');
-function drawTriad() {
-  const s = 92 * devicePixelRatio;
-  if (triad.width !== s) { triad.width = s; triad.height = s; }
-  tctx.clearRect(0, 0, s, s);
-  const q = camera.quaternion.clone().invert();
-  const c = s / 2, len = s * 0.33;
-  const axes = [['X', new THREE.Vector3(1, 0, 0), '#d23c3c'], ['Y', new THREE.Vector3(0, 1, 0), '#2e9b45'], ['Z', new THREE.Vector3(0, 0, 1), '#2f6fd6']]
-    .map(([n, v, col]) => [n, v.applyQuaternion(q), col]).sort((a, b) => a[1].z - b[1].z);
-  tctx.lineWidth = 2.5 * devicePixelRatio;
-  tctx.font = `700 ${12 * devicePixelRatio}px system-ui, sans-serif`;
-  tctx.textAlign = 'center';
-  tctx.textBaseline = 'middle';
-  for (const [n, v, col] of axes) {
-    tctx.strokeStyle = col;
-    tctx.fillStyle = col;
-    tctx.globalAlpha = v.z < -0.2 ? 0.45 : 1;
-    tctx.beginPath();
-    tctx.moveTo(c, c);
-    tctx.lineTo(c + v.x * len, c - v.y * len);
-    tctx.stroke();
-    tctx.fillText(n, c + v.x * (len + 11 * devicePixelRatio), c - v.y * (len + 11 * devicePixelRatio));
-  }
-  tctx.globalAlpha = 1;
-}
-
 let labelFrame = 0;
 function updateLabels() {
   const r = canvas.getBoundingClientRect();
@@ -756,37 +976,35 @@ function updateLabels() {
 
 // ---------- interaction ----------
 let lasso = null;
-// 'nav' gives the left button to rotation; the tools ('pin', 'circle', 'measure') take it over. Space toggles back to state.tool.
+// Pin is the default. In Pin and Measure a left-drag rotates and a click picks; Circle takes the left button for the lasso.
 function setMode(mode) {
-  // A half-done measurement survives a trip to Navigate and back, so the view can be turned between the two clicks.
-  const keep = mode === 'nav' || mode === state.tool;
+  if (mode !== state.mode) cancelGesture();
   state.mode = mode;
-  if (mode !== 'nav') state.tool = mode;
-  controls.mouseButtons.LEFT = mode === 'nav' ? THREE.MOUSE.ROTATE : null;
-  stage.className = `mode-${mode}`;
-  document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
-  if (!keep) { cancelGesture(); return; }
-  lasso = null;
-  showSnap(null);
-  if (state.measure) drawLiveMeasure();
+  controls.mouseButtons.LEFT = mode === 'circle' ? null : THREE.MOUSE.ROTATE;
+  stage.classList.remove('mode-pin', 'mode-circle', 'mode-measure');
+  stage.classList.add(`mode-${mode}`);
+  document.querySelectorAll('#toolbar button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+  if (lastPointer && hoverInside) hoverAt(lastPointer.x, lastPointer.y);
 }
 function cancelGesture() {
   lasso = null;
   octx.clearRect(0, 0, overlay.width, overlay.height);
   if (state.measure) { state.measure = null; drawLiveMeasure(); }
-  showSnap(null);
 }
 
 let down = null;
+let lastPointer = null;
 stage.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
+  tween = null;
   // Read deltaMode before deltaY: Firefox then reports a mouse wheel in lines (3 per notch) instead of pixels.
   const perNotch = [100, 3, 1][e.deltaMode] ?? 100;
   const notches = THREE.MathUtils.clamp(e.deltaY / perNotch, -4, 4);
   const offset = camera.position.clone().sub(controls.target).multiplyScalar(ZOOM_PER_NOTCH ** notches);
   camera.position.copy(controls.target).add(offset.clampLength(1, 10000));
   controls.update();
+  hoverAt(e.clientX, e.clientY);
 }, { passive: false });
 canvas.addEventListener('pointerdown', (e) => {
   down = { x: e.clientX, y: e.clientY, button: e.button, moved: 0 };
@@ -796,54 +1014,67 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 });
 canvas.addEventListener('pointermove', (e) => {
+  lastPointer = { x: e.clientX, y: e.clientY };
   if (down) down.moved = Math.max(down.moved, Math.hypot(e.clientX - down.x, e.clientY - down.y));
   if (lasso) { lasso.push([e.clientX, e.clientY]); drawLasso(); return; }
   hoverInside = true;
+  if (down && down.moved > 4) {
+    // Rotating or panning: the highlight would trail the view, so it waits for the button to come up.
+    stage.classList.add('dragging');
+    if (state.hoverSnap) { setHover(null); renderReadout(); }
+    return;
+  }
   hoverAt(e.clientX, e.clientY);
 });
 canvas.addEventListener('pointerleave', () => {
   if (down) return;
   hoverInside = false;
-  state.hoverSnap = null;
-  showSnap(null);
+  setHover(null);
   if (state.measure) drawLiveMeasure(); else renderReadout();
 });
 canvas.addEventListener('pointerup', (e) => {
   const moved = down ? down.moved : 99;
   const wasLeft = down?.button === 0;
   down = null;
+  stage.classList.remove('dragging');
   if (lasso) { finishLasso(); return; }
-  if (!wasLeft || moved > 4) return;
-  if (state.mode === 'pin') {
-    const hit = pick(e.clientX, e.clientY);
-    if (hit) createDraft({ kind: 'point', ...anchorBase(hit) });
-  } else if (state.mode === 'measure') {
-    measureClick(e.clientX, e.clientY, e.ctrlKey);
+  if (wasLeft && moved <= 4) {
+    if (state.mode === 'pin') {
+      const hit = e.ctrlKey ? facePick(e.clientX, e.clientY) : snapAt(e.clientX, e.clientY);
+      if (hit) createDraft({ kind: 'point', ...anchorBase(hit), snap: snapLabel(hit) });
+    } else if (state.mode === 'measure') {
+      measureClick(e.clientX, e.clientY, e.ctrlKey);
+    }
   }
+  hoverAt(e.clientX, e.clientY);
 });
 
 let hoverQueued = false;
 let hoverInside = false;
 let ctrlHeld = false;
-window.addEventListener('keydown', (e) => { if (e.key === 'Control') ctrlHeld = true; });
-window.addEventListener('keyup', (e) => { if (e.key === 'Control') ctrlHeld = false; });
+const onCtrl = (e) => {
+  if (e.key !== 'Control' || ctrlHeld === (e.type === 'keydown')) return;
+  ctrlHeld = e.type === 'keydown';
+  if (lastPointer && hoverInside) hoverAt(lastPointer.x, lastPointer.y);
+};
+window.addEventListener('keydown', onCtrl);
+window.addEventListener('keyup', onCtrl);
 function hoverAt(x, y) {
   if (hoverQueued) return;
   hoverQueued = true;
   requestAnimationFrame(() => {
     hoverQueued = false;
-    if (!hoverInside) return;
-    const sn = state.mode === 'measure' && !ctrlHeld ? snapAt(x, y) : pick(x, y);
-    if (sn && !sn.kind) { sn.kind = 'face'; sn.face = faceInfo(sn.part, sn.local, sn.normal); }
-    state.hoverSnap = sn;
-    showSnap(state.mode === 'measure' ? sn : null);
+    if (!hoverInside || down?.moved > 4 || lasso) return;
+    // Circle and Ctrl show the plain surface point; Pin and Measure snap.
+    const sn = state.mode === 'circle' || ctrlHeld ? facePick(x, y) : snapAt(x, y);
+    setHover(sn);
     if (state.measure?.a && !state.measure.b) drawLiveMeasure();
     else renderReadout();
   });
 }
 
 function drawLasso(path = lasso, ctx = octx, scale = devicePixelRatio, offset = canvas.getBoundingClientRect()) {
-  if (ctx === octx) ctx.clearRect(0, 0, overlay.width, overlay.height);
+  if (ctx === octx) { ctx.clearRect(0, 0, overlay.width, overlay.height); overlay.style.visibility = 'visible'; }
   if (!path || path.length < 2) return;
   ctx.save();
   ctx.strokeStyle = '#d9731a';
@@ -900,9 +1131,8 @@ function finishLasso() {
 }
 
 function measureClick(x, y, free) {
-  const hit = free ? pick(x, y) : snapAt(x, y);
+  const hit = free ? facePick(x, y) : snapAt(x, y);
   if (!hit) return;
-  if (!hit.kind) { hit.kind = 'face'; hit.face = faceInfo(hit.part, hit.local, hit.normal); }
   if (!state.measure || state.measure.b) state.measure = { a: hit };
   else state.measure.b = hit;
   drawLiveMeasure();
@@ -920,36 +1150,37 @@ window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   const tool = { 1: 'pin', 2: 'circle', 3: 'measure' }[k];
-  if (k === ' ' || k === 'tab') {
-    // Blur so the keyup doesn't also click a focused button or checkbox.
+  if (k === 'tab') {
     e.preventDefault();
     document.activeElement?.blur();
     if (e.repeat) return;
-    if (k === ' ') setMode(state.mode === 'nav' ? state.tool : 'nav');
-    else setLayout(state.layout === 'print' ? 'assembly' : 'print');
+    setLayout(state.layout === 'print' ? 'assembly' : 'print');
   } else if (tool) setMode(tool);
   else if (k === '?') openHelp();
   else if (k === 'f') setView('fit');
   else if (k === 'b') openStudio();
+  else if (k === 's') setSideHidden(!prefs.sideHidden);
   else if (k === 'arrowright' && state.tour !== null) tourStep(1);
   else if (k === 'arrowleft' && state.tour !== null) tourStep(-1);
   else if (k === 'escape') {
     if (state.tour !== null) endTour();
     else if (lasso || state.measure) cancelGesture();
     else if (state.locate) clearLocate();
-    else setMode('nav');
+    else setMode('pin');
   }
 });
-document.querySelectorAll('#modes button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
-document.querySelectorAll('#layouts button').forEach((b) => b.addEventListener('click', () => setLayout(b.dataset.layout)));
-document.querySelectorAll('#cams button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.cam)));
+document.querySelectorAll('#toolbar button').forEach((b) => b.addEventListener('click', () => { b.blur(); setMode(b.dataset.mode); }));
+document.querySelectorAll('#layouts button').forEach((b) => b.addEventListener('click', () => { b.blur(); setLayout(b.dataset.layout); }));
+$('view-home').addEventListener('click', () => setView('iso'));
+$('view-fit').addEventListener('click', () => setView('fit'));
 
 // ---------- drafts, screenshots ----------
 function snapshot(path, key, withOverlay) {
   // Show only this comment's marker, labelled "this", so the image can't be confused with thread numbers.
   const others = [];
   scene.traverse((o) => {
-    if ((o.userData.marker || o.parent === measureGroup || o.parent === liveMeasure || o.parent === locGroup) && o.userData.key !== key && o.visible) {
+    const other = (o.userData.marker || o.parent === measureGroup || o.parent === liveMeasure || o.parent === locGroup) && o.userData.key !== key;
+    if ((other || o.userData.hoverHl) && o.visible) {
       o.visible = false;
       others.push(o);
     }
@@ -1002,6 +1233,9 @@ function nearestFeature(anchor) {
 function createDraft(anchor, lassoPath, withOverlay) {
   const feature = nearestFeature(anchor);
   if (feature) anchor.feature = feature;
+  // A stray click shouldn't leave an empty draft behind: a new pin replaces the last one while it has no text.
+  const last = state.drafts.at(-1);
+  if (anchor?.kind === 'point' && last?.anchor?.kind === 'point' && !last.text.trim()) state.drafts.pop();
   const d = { key: `d${Date.now()}`, anchor, camera: getCamera(), text: '' };
   state.drafts.push(d);
   rebuildMarkers();
@@ -1022,6 +1256,7 @@ function anchorText(a) {
 }
 
 function focusCard(key, edit) {
+  if (prefs.sideHidden) setSideHidden(false);
   state.focus = key;
   document.querySelectorAll('.card').forEach((c) => c.classList.toggle('focus', c.dataset.key === key));
   const card = document.querySelector(`.card[data-key="${key}"]`);
@@ -1175,6 +1410,50 @@ function savePrefs() {
   document.cookie = `cad-review=${encodeURIComponent(JSON.stringify(prefs))}; max-age=31536000; path=/; SameSite=Lax`;
 }
 prefs.sections ||= { parts: true, report: true, features: false };
+
+// Sidebar width and visibility, kept with the other preferences.
+const SIDE_W = 380;
+const sideMax = () => Math.max(280, Math.min(900, window.innerWidth - 420));
+function applySide() {
+  const w = THREE.MathUtils.clamp(prefs.sideWidth || SIDE_W, 280, sideMax());
+  $('app').style.setProperty('--side-w', `${w}px`);
+  $('app').classList.toggle('side-hidden', !!prefs.sideHidden);
+  $('side-toggle').title = prefs.sideHidden ? 'Show the sidebar (S)' : 'Hide the sidebar (S)';
+}
+function setSideHidden(hidden) {
+  prefs.sideHidden = hidden;
+  savePrefs();
+  applySide();
+}
+applySide();
+window.addEventListener('resize', applySide);
+$('side-toggle').addEventListener('click', (e) => { e.currentTarget.blur(); setSideHidden(!prefs.sideHidden); });
+$('side-handle').addEventListener('dblclick', (e) => {
+  if (prefs.sideHidden) return;
+  delete prefs.sideWidth;
+  savePrefs();
+  applySide();
+});
+$('side-handle').addEventListener('pointerdown', (e) => {
+  if (prefs.sideHidden || e.button !== 0) return;
+  const handle = e.currentTarget;
+  handle.setPointerCapture(e.pointerId);
+  handle.classList.add('dragging');
+  document.body.classList.add('resizing');
+  const move = (ev) => {
+    prefs.sideWidth = Math.round(THREE.MathUtils.clamp(window.innerWidth - ev.clientX, 280, sideMax()));
+    applySide();
+  };
+  const up = () => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', up);
+    handle.classList.remove('dragging');
+    document.body.classList.remove('resizing');
+    savePrefs();
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', up);
+});
 document.querySelectorAll('.sec:not(.fixed)').forEach((sec) => {
   const name = sec.dataset.sec;
   sec.classList.toggle('open', !!prefs.sections[name]);
@@ -1469,7 +1748,7 @@ async function doLoadState() {
     state.locate = null;
     await loadParts(s.view);
     if (first || !hadModel) {
-      if (!(first && restoreView())) setView('iso');
+      if (!(first && restoreView())) setView('iso', false);
     } else {
       flash('Model rebuilt.');
     }
@@ -1515,27 +1794,36 @@ function restoreView() {
   return false;
 }
 
+// Camera moves swing the view direction around the target (slerp) instead of cutting a straight line through it.
 let tween = null;
 function flyTo(position, target, ms = 450) {
-  tween = { p0: camera.position.clone(), t0: controls.target.clone(), p1: position, t1: target, start: performance.now(), ms };
+  const off0 = camera.position.clone().sub(controls.target);
+  const off1 = position.clone().sub(target);
+  const u0 = off0.clone().normalize();
+  tween = { t0: controls.target.clone(), t1: target.clone(), d0: off0.length(), d1: off1.length(), u0,
+    q: new THREE.Quaternion().setFromUnitVectors(u0, off1.clone().normalize()), start: performance.now(), ms };
 }
 function stepTween() {
   if (!tween) return;
   const k = Math.min(1, (performance.now() - tween.start) / tween.ms);
   const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-  camera.position.lerpVectors(tween.p0, tween.p1, e);
+  const q = new THREE.Quaternion().slerp(tween.q, e);
   controls.target.lerpVectors(tween.t0, tween.t1, e);
+  camera.position.copy(controls.target).addScaledVector(tween.u0.clone().applyQuaternion(q), THREE.MathUtils.lerp(tween.d0, tween.d1, e));
   controls.update();
-  if (k >= 1) tween = null;
+  if (k >= 1) {
+    tween = null;
+    if (lastPointer && hoverInside) hoverAt(lastPointer.x, lastPointer.y);
+  }
 }
 
 function animate() {
   requestAnimationFrame(animate);
   stepTween();
   scaleDots();
-  drawTriad();
-  drawMeasureOverlay();
+  drawOverlay();
   renderer.render(scene, camera);
+  navCube.render(camera.quaternion);
   updateLabels();
 }
 
@@ -1631,8 +1919,10 @@ $('help').addEventListener('click', (e) => { if (e.target === $('help')) closeHe
 if (!prefs.helpSeen) openHelp();
 $('show-features').addEventListener('change', (e) => { state.showFeatures = e.target.checked; rebuildMarkers(); });
 
+// For headless UI checks.
+window.reviewDebug = { state, camera, controls, setView, turnTo };
 resize();
-setMode('nav');
+setMode('pin');
 loadState().then(() => {
   if (!state.view) showBanner('No build yet. Run `uv run cad build` for this project.');
 }).catch((e) => showBanner(`Failed to load: ${e}`));

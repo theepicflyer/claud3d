@@ -35,6 +35,13 @@ def test_submission_creates_threads_and_replies(project):
     assert "claude: Thickened to 2 mm" in text and "shots/1.png" in text
 
 
+def test_pin_snap_is_printed(project):
+    anchor = {"kind": "point", "part": "lid", "point": [1, 2, 3], "normal": [0, 0, 1], "snap": "center ⌀5.00",
+              "view": "print", "frame": "part"}
+    created, _ = apply_submission(project, {"new": [{"text": "move this hole", "anchor": anchor}]}, None)
+    assert "[lid] point (1.0, 2.0, 3.0) snapped to center ⌀5.00 normal" in format_threads(project, created)
+
+
 def test_server_round_trip(project):
     srv = ReviewServer(project, 0, keep_running=False)
     port = srv.server_address[1]

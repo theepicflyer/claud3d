@@ -114,6 +114,8 @@ def format_thread(project: Path, t: dict) -> str:
             where += f" (also touches {', '.join(others)})"
     else:
         where = f"[{a['part']}] point {_fmt_vec(a['point'])}"
+        if a.get("snap"):
+            where += f" snapped to {a['snap']}"
     if a and a.get("feature"):
         where += f" near feature '{a['feature']}'"
     if a and a["kind"] != "measure":
