@@ -181,7 +181,7 @@ Findings that have locations list them underneath, in the part's print frame (th
 ### Review app
 
 - **Navigation matches Bambu Studio:** left-drag rotates (0.8° per pixel), right- or middle-drag pans, the wheel zooms toward the view center (10% per notch).
-- **Tools** sit in a toolbar at the top centre:
+- **Tools** sit in a toolbar at the top left:
   - **Pin (1)** is the default. A click pins a comment and a left-drag rotates. A new pin replaces the last draft pin while that one has no text, so stray clicks don't pile up.
   - **Circle (2)** takes over the left button for the lasso; Ctrl+right-drag rotates.
   - **Measure (3)**: clicks pick the two points and a left-drag rotates.
@@ -190,15 +190,15 @@ Findings that have locations list them underneath, in the part's print frame (th
 - **Tab** switches between Plate and Assembly. Each layout keeps its own camera.
 - **Controls window:** lists the mouse controls and shortcuts. It opens on the first visit only; the Controls button at the bottom right and `?` bring it back.
 - **Open in Bambu Studio** (under the build info, or B) opens the latest sliced project, like `cad open`.
-- **Sidebar:** Parts, Report and Features collapse; Comments stays open.
+- **Sidebar:** Parts, Report and Features collapse; Comments stays open. Drag its left edge to resize it (double-click resets the width). The tab on that edge, or S, hides and shows it; a new comment shows it again.
   - Parts: click a name to show only that part, again to show all.
   - Report: slice time and filament, requirements from `check()`, printability findings per part (identical parts share an entry) with clickable locations, and the gaps between assembled parts, closest first.
-  - Which sections are open and whether the Controls window was seen are kept in a cookie, so they carry across projects (each project's server has its own port, and so its own local storage).
+  - Which sections are open, the sidebar's width and visibility, and whether the Controls window was seen are kept in a cookie, so they carry across projects (each project's server has its own port, and so its own local storage).
 - **Measure:**
   - Shows distance, colour-coded ΔX/ΔY/ΔZ legs, "along X/Y/Z" when the distance is axis-aligned, face-to-face distance for parallel flat faces, and diameters.
 - **On the canvas:**
   - A readout panel at the bottom right with the hovered point's part-frame coordinates, while the pointer is on the model.
-  - A view cube at the top right, with the X/Y/Z axes on its front-left-bottom corner. Click a face, edge or corner to turn to that view (keeping the target and zoom), or drag it to orbit. Home (iso view, fitted) and Fit (F) sit under it.
+  - A view cube at the top right, with the X/Y/Z axes on its front-left-bottom corner. Click a face, edge or corner to turn to that view (keeping the target and zoom), or drag it to orbit. Home (iso view, fitted) and Fit (F) float beside it.
   - Feature labels, which hide when their point is behind the model or under a nearer label.
 - **Views:**
   - "Plate" layout: the parts on the bed, with any area some nozzle can't reach shaded. The Plate/Assembly switch is at the bottom left.

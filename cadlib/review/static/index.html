@@ -29,33 +29,34 @@
     </div>
     <div id="banner" hidden></div>
     <div id="nav">
-      <canvas id="navcube"></canvas>
-      <div class="float nav-panel">
-        <div class="nav-row">
-          <button id="view-home" title="Iso view of the whole model">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4.5l8 7"/><path d="M6.5 10v9.5h11V10"/></svg>Home</button>
-          <button id="view-fit" title="Fit the model in view (F)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Fit</button>
+      <div class="cube-row">
+        <div class="view-btns">
+          <button id="view-home" class="fab" title="Home: iso view of the whole model">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4.5l8 7"/><path d="M6.5 10v9.5h11V10"/></svg></button>
+          <button id="view-fit" class="fab" title="Fit the model in view (F)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
         </div>
-        <div class="nav-row">
-          <span class="nav-label">Section</span>
-          <div class="sec-axes">
-            <button data-axis="x" title="Cut across X">X</button><button data-axis="y" title="Cut across Y">Y</button><button data-axis="z" title="Cut across Z">Z</button>
-          </div>
-        </div>
-        <div id="sec-ctl" hidden>
-          <input id="sec-pos" type="range" min="0" max="1000" value="500" aria-label="Section position">
-          <div class="nav-row">
-            <span id="sec-val"></span>
-            <button id="sec-flip" title="Flip which side is kept">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20V4M8 4 4.5 7.5M8 4l3.5 3.5M16 4v16M16 20l-3.5-3.5M16 20l3.5-3.5"/></svg>Flip</button>
-          </div>
-        </div>
+        <canvas id="navcube"></canvas>
+      </div>
+      <div id="section" class="float">
+        <span class="sec-label" title="Section view: cut the model across an axis">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="4.5" width="15" height="15" rx="2"/><path d="M2 12h20" stroke-dasharray="2.6 2.2"/></svg>Section</span>
+        <button data-axis="x" title="Cut across X">X</button><button data-axis="y" title="Cut across Y">Y</button><button data-axis="z" title="Cut across Z">Z</button>
+      </div>
+      <div id="sec-ctl" class="float" hidden>
+        <input id="sec-pos" type="range" min="0" max="1000" value="500" aria-label="Section position">
+        <span id="sec-val"></span>
+        <button id="sec-flip" title="Flip which side is kept">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20V4M8 4 4.5 7.5M8 4l3.5 3.5M16 4v16M16 20l-3.5-3.5M16 20l3.5-3.5"/></svg></button>
       </div>
     </div>
     <div id="layouts" class="float" title="Tab switches between Plate and Assembly">
-      <button data-layout="print" class="on" title="Parts as laid out on the build plate (Tab)">Plate</button>
-      <button data-layout="assembly" title="Parts in assembled positions (Tab)">Assembly</button>
+      <button data-layout="print" class="on" title="Parts as laid out on the build plate (Tab)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19.5h19"/><rect x="7" y="8.5" width="10" height="8" rx="1.2"/></svg>
+        <span>Plate</span></button>
+      <button data-layout="assembly" title="Parts in assembled positions (Tab)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="9.5" width="9" height="9" rx="1.2"/><rect x="11.5" y="5.5" width="9" height="9" rx="1.2"/></svg>
+        <span>Assembly</span></button>
       <kbd>Tab</kbd>
     </div>
     <div id="corner">
@@ -67,6 +68,10 @@
     </div>
     <div id="tour" hidden></div>
   </main>
+  <div id="side-handle" title="Drag to resize the sidebar. Double-click to reset.">
+    <button id="side-toggle" title="Hide the sidebar (S)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg></button>
+  </div>
   <aside id="side">
     <header>
       <div class="title"><span id="project"></span><span id="badge" class="badge"></span></div>
@@ -161,6 +166,7 @@
         <h3>Other</h3>
         <dl>
           <dt><kbd>B</kbd></dt><dd>Open in Bambu Studio</dd>
+          <dt><kbd>S</kbd></dt><dd>Show or hide the sidebar</dd>
           <dt><kbd>?</kbd></dt><dd>This window</dd>
         </dl>
       </section>

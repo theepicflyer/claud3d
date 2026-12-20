@@ -78,7 +78,8 @@ function resize() {
   // OrbitControls turns a drag of one canvas height into rotateSpeed full turns; Bambu turns a fixed angle per pixel.
   controls.rotateSpeed = (h * THREE.MathUtils.degToRad(ROTATE_DEG_PER_PX)) / (2 * Math.PI);
 }
-window.addEventListener('resize', resize);
+// The stage changes size with the window and with the sidebar's width.
+new ResizeObserver(resize).observe(stage);
 
 function sceneBox(visibleOnly = true) {
   const box = new THREE.Box3();
@@ -642,7 +643,7 @@ function applySection() {
 }
 function renderSection() {
   const axis = section.axis;
-  document.querySelectorAll('.sec-axes button').forEach((b) => b.classList.toggle('on', b.dataset.axis === axis));
+  document.querySelectorAll('#section button[data-axis]').forEach((b) => b.classList.toggle('on', b.dataset.axis === axis));
   $('sec-ctl').hidden = !axis;
   if (axis) $('sec-val').textContent = `${axis.toUpperCase()} ${(section.min + (section.max - section.min) * section.t).toFixed(1)} mm`;
   navCube?.setSection(axis, section.t, section.flip);
@@ -654,7 +655,7 @@ function setSectionAxis(axis) {
   updateSectionRange();
   rebuildMarkers();
 }
-document.querySelectorAll('.sec-axes button').forEach((b) => b.addEventListener('click', () => {
+document.querySelectorAll('#section button[data-axis]').forEach((b) => b.addEventListener('click', () => {
   setSectionAxis(section.axis === b.dataset.axis ? '' : b.dataset.axis);
 }));
 $('sec-pos').addEventListener('input', (e) => { section.t = e.target.value / 1000; applySection(); renderSection(); });
@@ -1158,6 +1159,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === '?') openHelp();
   else if (k === 'f') setView('fit');
   else if (k === 'b') openStudio();
+  else if (k === 's') setSideHidden(!prefs.sideHidden);
   else if (k === 'arrowright' && state.tour !== null) tourStep(1);
   else if (k === 'arrowleft' && state.tour !== null) tourStep(-1);
   else if (k === 'escape') {
@@ -1254,6 +1256,7 @@ function anchorText(a) {
 }
 
 function focusCard(key, edit) {
+  if (prefs.sideHidden) setSideHidden(false);
   state.focus = key;
   document.querySelectorAll('.card').forEach((c) => c.classList.toggle('focus', c.dataset.key === key));
   const card = document.querySelector(`.card[data-key="${key}"]`);
@@ -1407,6 +1410,51 @@ function savePrefs() {
   document.cookie = `cad-review=${encodeURIComponent(JSON.stringify(prefs))}; max-age=31536000; path=/; SameSite=Lax`;
 }
 prefs.sections ||= { parts: true, report: true, features: false };
+
+// Sidebar width and visibility, kept with the other preferences.
+const SIDE_W = 380;
+const sideMax = () => Math.max(280, Math.min(900, window.innerWidth - 420));
+function applySide() {
+  const w = THREE.MathUtils.clamp(prefs.sideWidth || SIDE_W, 280, sideMax());
+  $('app').style.setProperty('--side-w', `${w}px`);
+  $('app').classList.toggle('side-hidden', !!prefs.sideHidden);
+  $('side-toggle').title = prefs.sideHidden ? 'Show the sidebar (S)' : 'Hide the sidebar (S)';
+}
+function setSideHidden(hidden) {
+  prefs.sideHidden = hidden;
+  savePrefs();
+  applySide();
+}
+applySide();
+window.addEventListener('resize', applySide);
+$('side-toggle').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); setSideHidden(!prefs.sideHidden); });
+$('side-toggle').addEventListener('pointerdown', (e) => e.stopPropagation());
+$('side-handle').addEventListener('dblclick', (e) => {
+  if (prefs.sideHidden || e.target.closest('#side-toggle')) return;
+  delete prefs.sideWidth;
+  savePrefs();
+  applySide();
+});
+$('side-handle').addEventListener('pointerdown', (e) => {
+  if (prefs.sideHidden || e.button !== 0) return;
+  const handle = e.currentTarget;
+  handle.setPointerCapture(e.pointerId);
+  handle.classList.add('dragging');
+  document.body.classList.add('resizing');
+  const move = (ev) => {
+    prefs.sideWidth = Math.round(THREE.MathUtils.clamp(window.innerWidth - ev.clientX, 280, sideMax()));
+    applySide();
+  };
+  const up = () => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', up);
+    handle.classList.remove('dragging');
+    document.body.classList.remove('resizing');
+    savePrefs();
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', up);
+});
 document.querySelectorAll('.sec:not(.fixed)').forEach((sec) => {
   const name = sec.dataset.sec;
   sec.classList.toggle('open', !!prefs.sections[name]);
